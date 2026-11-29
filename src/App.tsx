@@ -1,0 +1,295 @@
+import { BookOpen, Film } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ExportConfig, ExportResultMeta } from './animation/exportSpec';
+import { SCENES, TOTAL_FRAMES, evaluateTimeline } from './animation/timeline';
+import { BibleDrawer } from './components/BibleDrawer';
+import { BottomTransportDock } from './components/BottomTransportDock';
+import { CinemaStage, type CinemaStageHandle, type ExportProgress } from './components/CinemaStage';
+import { ExportMp4Modal } from './components/ExportMp4Modal';
+
+function getInitialFrameFromUrl(): number {
+  const params = new URLSearchParams(window.location.search);
+  const sceneParam = params.get('scene');
+  if (sceneParam) {
+    const matched = SCENES.find((s) => s.id === sceneParam.padStart(2, '0'));
+    if (matched) return matched.startFrame;
+  }
+  const frameParam = Number(params.get('frame'));
+  if (Number.isFinite(frameParam) && frameParam >= 0 && frameParam < TOTAL_FRAMES) {
+    return Math.floor(frameParam);
+  }
+  return 0;
+}
+
+export default function App() {
+  const stageRef = useRef<CinemaStageHandle | null>(null);
+  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl());
+  const [playing, setPlaying] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [bibleOpen, setBibleOpen] = useState(false);
+  const [showSubtitles, setShowSubtitles] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [scoreMuted, setScoreMuted] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportConfig, setExportConfig] = useState<ExportConfig>({
+    scope: 'full',
+    sceneId: '01',
+    presetId: 'master_1080',
+    includeSubtitles: true,
+    includeLabels: true,
+    includeAudio: true,
+  });
+  const [exportRendering, setExportRendering] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgress>({
+    pct: 0,
+    status: '',
+    phase: 'preparing',
+    renderedFrames: 0,
+    totalFrames: TOTAL_FRAMES,
+    fps: 0,
+    etaSec: 0,
+  });
+  const [exportResult, setExportResult] = useState<ExportResultMeta | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const evalNow = useMemo(() => evaluateTimeline(frame), [frame]);
+
+  const handleSeekFrame = useCallback((targetFrame: number) => {
+    stageRef.current?.seekToFrame(targetFrame);
+  }, []);
+
+  const handleTogglePlay = useCallback(() => {
+    stageRef.current?.setPlaying(!playing);
+  }, [playing]);
+
+  const handleSnapshotPng = useCallback(() => {
+    const dataUrl = stageRef.current?.capturePngDataUrl();
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `taleorbit_scene${evalNow.scene.id}_f${String(frame).padStart(4, '0')}.png`;
+    link.click();
+  }, [evalNow.scene.id, frame]);
+
+  const handleOpenExportModal = useCallback(() => {
+    if (!exportRendering && !exportResult) {
+      setExportConfig((prev) => ({
+        ...prev,
+        sceneId: evalNow.scene.id,
+        includeSubtitles: showSubtitles,
+        includeLabels: showLabels,
+      }));
+      setExportError(null);
+    }
+    setExportModalOpen(true);
+  }, [exportRendering, exportResult, evalNow.scene.id, showSubtitles, showLabels]);
+
+  const handleStartExport = useCallback(async () => {
+    if (!stageRef.current || exportRendering) return;
+    const ac = new AbortController();
+    abortControllerRef.current = ac;
+    setExportRendering(true);
+    setExportError(null);
+    setExportResult(null);
+    setExportProgress({
+      pct: 0,
+      status: 'Initializing render...',
+      phase: 'preparing',
+      renderedFrames: 0,
+      totalFrames: TOTAL_FRAMES,
+      fps: 0,
+      etaSec: 0,
+    });
+
+    try {
+      const res = await stageRef.current.exportMp4(exportConfig, setExportProgress, ac.signal);
+      setExportResult(res);
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setExportError((err as Error).message || 'MP4 export failed');
+      }
+    } finally {
+      abortControllerRef.current = null;
+      setExportRendering(false);
+    }
+  }, [exportConfig, exportRendering]);
+
+  const handleCancelExport = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
+
+  const handleResetExportResult = useCallback(() => {
+    if (exportResult?.sessionId) {
+      void fetch(`/api/export/${exportResult.sessionId}`, { method: 'DELETE' }).catch(() => {});
+    }
+    setExportResult(null);
+    setExportError(null);
+  }, [exportResult]);
+
+  // Keyboard shortcuts: Space = Play/Pause, H = Hide/Show dock, ArrowLeft/Right = Step frame
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (e.code === 'Space' && !exportModalOpen) {
+        e.preventDefault();
+        stageRef.current?.setPlaying(!playing);
+      } else if ((e.key === 'h' || e.key === 'H') && !exportModalOpen) {
+        setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'ArrowLeft' && !exportModalOpen) {
+        e.preventDefault();
+        stageRef.current?.seekToFrame(Math.max(0, frame - 1));
+      } else if (e.key === 'ArrowRight' && !exportModalOpen) {
+        e.preventDefault();
+        stageRef.current?.seekToFrame(Math.min(TOTAL_FRAMES - 1, frame + 1));
+      } else if (e.key === 'Escape') {
+        if (exportModalOpen && !exportRendering) setExportModalOpen(false);
+        else if (bibleOpen) setBibleOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [playing, frame, bibleOpen, exportModalOpen, exportRendering]);
+
+  return (
+    <div
+      className="h-screen w-screen overflow-hidden bg-[#0C0F14] text-[#F1ECE2] flex flex-col"
+      data-state={playing ? 'playing' : 'paused'}
+      data-scene={evalNow.scene.id}
+    >
+      {/* Top Bar Contract: 3 zones — Wordmark | Concise Nav Links | 1 Primary CTA */}
+      <header className="h-14 shrink-0 px-6 border-b border-[#1E2430] bg-[#0E1219] flex items-center justify-between gap-8 z-20">
+        <a
+          href="/"
+          className="font-display text-lg font-bold tracking-tight text-[#FAF4EC] whitespace-nowrap shrink-0"
+        >
+          TALEORBIT
+        </a>
+
+        <nav
+          aria-label="Story Chapters"
+          className="hidden md:flex items-center gap-6 text-sm font-medium text-[#A4AEBD]"
+        >
+          <button
+            type="button"
+            onClick={() => handleSeekFrame(SCENES[0].startFrame)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            New England
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSeekFrame(SCENES[4].startFrame)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Mount Tambora
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSeekFrame(SCENES[6].startFrame)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Aerosols
+          </button>
+          <button
+            type="button"
+            onClick={() => setBibleOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              bibleOpen ? 'text-[#E9BE72]' : 'hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Production Bible</span>
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setBibleOpen((prev) => !prev)}
+            aria-label="Toggle Production Bible"
+            className="md:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A303C] bg-[#161B24] text-xs font-medium text-[#E2DDD3] hover:text-white whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Bible</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenExportModal}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAF4EC] hover:bg-white text-[#11141B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+          >
+            <Film className="w-3.5 h-3.5" />
+            <span>{exportRendering ? `Rendering ${exportProgress.pct}%` : 'Export MP4'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Unobstructed 9:16 Cinema Viewport */}
+      <main className="relative flex-1 min-h-0 flex items-center justify-center px-4 pt-3 pb-36">
+        <CinemaStage
+          ref={stageRef}
+          initialFrame={frame}
+          playing={playing}
+          showSubtitles={showSubtitles}
+          showLabels={showLabels}
+          scoreMuted={scoreMuted}
+          onFrameChange={setFrame}
+          onPlayStateChange={setPlaying}
+        />
+      </main>
+
+      {/* Export MP4 Studio Modal */}
+      <ExportMp4Modal
+        open={exportModalOpen}
+        config={exportConfig}
+        rendering={exportRendering}
+        progress={exportProgress}
+        result={exportResult}
+        error={exportError}
+        onChangeConfig={setExportConfig}
+        onStartRender={handleStartExport}
+        onCancelRender={handleCancelExport}
+        onResetResult={handleResetExportResult}
+        onClose={() => {
+          if (!exportRendering) setExportModalOpen(false);
+        }}
+      />
+
+      {/* Collapsible Production Bible Drawer */}
+      <BibleDrawer
+        open={bibleOpen}
+        activeSceneId={evalNow.scene.id}
+        onClose={() => setBibleOpen(false)}
+        onJumpToScene={(targetFrame) => {
+          handleSeekFrame(targetFrame);
+        }}
+      />
+
+      {/* Unified Collapsible Bottom Transport Dock */}
+      <BottomTransportDock
+        frame={frame}
+        activeSceneId={evalNow.scene.id}
+        activeSceneTitle={evalNow.scene.title}
+        playing={playing}
+        collapsed={dockCollapsed}
+        showSubtitles={showSubtitles}
+        showLabels={showLabels}
+        scoreMuted={scoreMuted}
+        onToggleCollapse={() => setDockCollapsed((prev) => !prev)}
+        onTogglePlay={handleTogglePlay}
+        onSeekFrame={handleSeekFrame}
+        onToggleSubtitles={() => setShowSubtitles((prev) => !prev)}
+        onToggleLabels={() => setShowLabels((prev) => !prev)}
+        onToggleScoreMute={() => setScoreMuted((prev) => !prev)}
+        onSnapshotPng={handleSnapshotPng}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,199 @@
+import * as THREE from 'three';
+import { drawFarmerChar01 } from './character2d';
+import { TALEORBIT_INK } from './continuity';
+import { VIDEO_HEIGHT, VIDEO_WIDTH, smoothstep, type TimelineEvaluation } from './timeline';
+import type { WorldHandles } from './worldBuilder';
+
+const _proj = new THREE.Vector3();
+
+export interface CompositeOptions {
+  showSubtitles: boolean;
+  showLabels: boolean;
+}
+
+/**
+ * Draws only the transparent 2D layer (vignette, projected 2D CHAR-01 character,
+ * scientific callouts, Scene 10 title card, and lower-third captions) onto a
+ * 1080x1920 2D canvas layered directly over the WebGL canvas.
+ * Avoids expensive per-frame GPU->CPU readback during interactive playback.
+ */
+export function renderOverlay2dLayer(
+  targetCtx: CanvasRenderingContext2D,
+  world: WorldHandles,
+  ev: TimelineEvaluation,
+  opts: CompositeOptions,
+): void {
+  const w = VIDEO_WIDTH;
+  const h = VIDEO_HEIGHT;
+
+  targetCtx.clearRect(0, 0, w, h);
+
+  // 1. Subtle atmospheric vignette (restrained)
+  const vig = targetCtx.createRadialGradient(w * 0.5, h * 0.45, w * 0.28, w * 0.5, h * 0.5, h * 0.65);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(10,12,18,0.34)');
+  targetCtx.fillStyle = vig;
+  targetCtx.fillRect(0, 0, w, h);
+
+  // 2. Project & draw flat-2D CHAR-01 anchored to 3D ground point
+  if (world.charVisible) {
+    _proj.copy(world.charAnchorWorld).project(world.camera);
+    if (_proj.z < 1) {
+      const sx = (_proj.x * 0.5 + 0.5) * w;
+      const sy = (-_proj.y * 0.5 + 0.5) * h;
+      const camDist = world.camera.position.distanceTo(world.charAnchorWorld);
+      const scale = THREE.MathUtils.clamp(10.8 / Math.max(2.5, camDist), 0.72, 2.35);
+      drawFarmerChar01(targetCtx, { screenX: sx, screenY: sy, scale }, ev);
+    }
+  }
+
+  // 3. Scientific & geographical callout labels (concise, projected safely)
+  if (opts.showLabels) {
+    for (const c of world.callouts) {
+      if (!c.visible) continue;
+      _proj.copy(c.worldPos).project(world.camera);
+      if (_proj.z >= 1) continue;
+      const lx = THREE.MathUtils.clamp((_proj.x * 0.5 + 0.5) * w, 210, w - 210);
+      const ly = THREE.MathUtils.clamp((-_proj.y * 0.5 + 0.5) * h, 180, h - 430);
+      drawCalloutTag(targetCtx, lx, ly, c.label, c.sublabel);
+    }
+
+    if (ev.scene.id === '02') {
+      drawCalloutTag(targetCtx, w * 0.5, 310, 'NORTH AMERICA & EUROPE · 1816', 'REGIONAL COLD & FROST');
+    }
+    if (ev.scene.id === '07' && ev.sceneProgress > 0.15) {
+      drawCalloutTag(targetCtx, w * 0.5, 320, 'SO₂ + H₂O / OH → SULFATE AEROSOLS', 'STRATOSPHERIC TRANSFORMATION');
+    }
+    if (ev.scene.id === '04') {
+      drawCalloutTag(targetCtx, w * 0.5, 310, 'NEW ENGLAND → SUMBAWA ISLAND', '10,000+ MILES AWAY');
+    }
+  }
+
+  // 4. Scene 10 Post-Production Title Card: "THE YEAR WITHOUT A SUMMER — 1816"
+  if (ev.scene.id === '10') {
+    const fadeIn = smoothstep(0.08, 0.32, ev.sceneProgress);
+    const fadeOut = 1 - smoothstep(0.84, 1.0, ev.sceneProgress);
+    const alpha = fadeIn * fadeOut;
+    if (alpha > 0.01) {
+      targetCtx.save();
+      targetCtx.globalAlpha = alpha;
+
+      const grad = targetCtx.createLinearGradient(0, h * 0.34, 0, h * 0.58);
+      grad.addColorStop(0, 'rgba(12, 15, 22, 0)');
+      grad.addColorStop(0.5, 'rgba(12, 15, 22, 0.72)');
+      grad.addColorStop(1, 'rgba(12, 15, 22, 0)');
+      targetCtx.fillStyle = grad;
+      targetCtx.fillRect(0, h * 0.34, w, h * 0.24);
+
+      targetCtx.textAlign = 'center';
+      targetCtx.textBaseline = 'middle';
+      targetCtx.font = '700 66px "Fraunces", Georgia, serif';
+      targetCtx.lineWidth = 10;
+      targetCtx.strokeStyle = TALEORBIT_INK;
+      targetCtx.strokeText('THE YEAR WITHOUT', w * 0.5, h * 0.425);
+      targetCtx.strokeText('A SUMMER — 1816', w * 0.5, h * 0.478);
+
+      targetCtx.fillStyle = '#FAF4EC';
+      targetCtx.fillText('THE YEAR WITHOUT', w * 0.5, h * 0.425);
+      targetCtx.fillText('A SUMMER — 1816', w * 0.5, h * 0.478);
+
+      targetCtx.restore();
+    }
+  }
+
+  // 5. Synchronized Lower-Third Captions (Safe Area: y = 85.5% of frame)
+  if (opts.showSubtitles && ev.subtitle) {
+    drawCaption(targetCtx, ev.subtitle.text, w, h);
+  }
+}
+
+/**
+ * Full 1080x1920 composite into a single canvas for PNG snapshot & FFmpeg MP4 export.
+ */
+export function renderCompositeFrame(
+  exportCtx: CanvasRenderingContext2D,
+  webglCanvas: HTMLCanvasElement,
+  overlayCanvas: HTMLCanvasElement,
+  targetWidth: number = VIDEO_WIDTH,
+  targetHeight: number = VIDEO_HEIGHT,
+): void {
+  exportCtx.clearRect(0, 0, targetWidth, targetHeight);
+  exportCtx.drawImage(webglCanvas, 0, 0, targetWidth, targetHeight);
+  exportCtx.drawImage(overlayCanvas, 0, 0, targetWidth, targetHeight);
+}
+
+function drawCalloutTag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  title: string,
+  subtitle?: string,
+): void {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+  const titleWidth = ctx.measureText(title).width;
+  ctx.font = '600 21px "JetBrains Mono", monospace';
+  const subWidth = subtitle ? ctx.measureText(subtitle).width : 0;
+
+  const boxW = Math.max(titleWidth, subWidth) + 46;
+  const boxH = subtitle ? 84 : 52;
+
+  ctx.fillStyle = 'rgba(20, 24, 32, 0.84)';
+  ctx.strokeStyle = '#E8D8BE';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x - boxW / 2, y - boxH / 2, boxW, boxH, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#FAF4EC';
+  ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(title, x, subtitle ? y - 14 : y);
+
+  if (subtitle) {
+    ctx.fillStyle = '#E9BE72';
+    ctx.font = '600 20px "JetBrains Mono", monospace';
+    ctx.fillText(subtitle, x, y + 18);
+  }
+  ctx.restore();
+}
+
+function drawCaption(ctx: CanvasRenderingContext2D, text: string, w: number, h: number): void {
+  ctx.save();
+  ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let current = '';
+  const maxWidth = 860;
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = test;
+    }
+  }
+  if (current) lines.push(current);
+
+  const lineH = 54;
+  const baseY = h * 0.855 - ((lines.length - 1) * lineH) / 2;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ly = baseY + i * lineH;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 11;
+    ctx.strokeStyle = TALEORBIT_INK;
+    ctx.strokeText(lines[i], w * 0.5, ly);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(lines[i], w * 0.5, ly);
+  }
+  ctx.restore();
+}

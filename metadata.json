@@ -1,0 +1,6 @@
+{
+  "name": "TALEORBIT — The Summer That Never Came",
+  "description": "Code-first animated historical documentary in TALEORBIT's 2D-character / 3D-world style: Mount Tambora (1815) and the Year Without a Summer (1816).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
