@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Pause,
   Play,
+  Sparkles,
   Tag,
   Volume2,
   VolumeX,
@@ -28,12 +29,14 @@ interface BottomTransportDockProps {
   collapsed: boolean;
   showSubtitles: boolean;
   showLabels: boolean;
+  enablePostprocessing: boolean;
   scoreMuted: boolean;
   onToggleCollapse: () => void;
   onTogglePlay: () => void;
   onSeekFrame: (frame: number) => void;
   onToggleSubtitles: () => void;
   onToggleLabels: () => void;
+  onTogglePostprocessing: () => void;
   onToggleScoreMute: () => void;
   onSnapshotPng: () => void;
 }
@@ -46,12 +49,14 @@ export function BottomTransportDock({
   collapsed,
   showSubtitles,
   showLabels,
+  enablePostprocessing,
   scoreMuted,
   onToggleCollapse,
   onTogglePlay,
   onSeekFrame,
   onToggleSubtitles,
   onToggleLabels,
+  onTogglePostprocessing,
   onToggleScoreMute,
   onSnapshotPng,
 }: BottomTransportDockProps) {
@@ -161,6 +166,20 @@ export function BottomTransportDock({
               >
                 <Tag className="w-3.5 h-3.5" />
                 <span>Labels</span>
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePostprocessing}
+                aria-pressed={enablePostprocessing}
+                aria-label="Toggle Postprocessing FX"
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  enablePostprocessing
+                    ? 'bg-[#D97736]/25 text-[#F6C88A] border border-[#D97736]/40'
+                    : 'text-[#848D9D] hover:text-[#D8D3C8]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>FX</span>
               </button>
               <button
                 type="button"

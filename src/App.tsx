@@ -1,6 +1,7 @@
 import { BookOpen, Film } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ExportConfig, ExportResultMeta } from './animation/exportSpec';
+import { runPreflightQcAudit, type PreflightQcSummary } from './animation/qcChecks';
 import { SCENES, TOTAL_FRAMES, evaluateTimeline } from './animation/timeline';
 import { BibleDrawer } from './components/BibleDrawer';
 import { BottomTransportDock } from './components/BottomTransportDock';
@@ -21,6 +22,14 @@ function getInitialFrameFromUrl(): number {
   return 0;
 }
 
+function getInitialFxPreference(): { initial: boolean; explicit: boolean } {
+  const params = new URLSearchParams(window.location.search);
+  const fx = params.get('fx');
+  if (fx === '1' || fx === 'true') return { initial: true, explicit: true };
+  if (fx === '0' || fx === 'false') return { initial: false, explicit: true };
+  return { initial: false, explicit: false };
+}
+
 export default function App() {
   const stageRef = useRef<CinemaStageHandle | null>(null);
   const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl());
@@ -29,6 +38,9 @@ export default function App() {
   const [bibleOpen, setBibleOpen] = useState(false);
   const [showSubtitles, setShowSubtitles] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const initialFx = useMemo(() => getInitialFxPreference(), []);
+  const fxUserLockedRef = useRef(initialFx.explicit);
+  const [enablePostprocessing, setEnablePostprocessing] = useState(initialFx.initial);
   const [scoreMuted, setScoreMuted] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -40,6 +52,8 @@ export default function App() {
     includeSubtitles: true,
     includeLabels: true,
     includeAudio: true,
+    enablePostprocessing: true,
+    enableRapierPhysics: true,
   });
   const [exportRendering, setExportRendering] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress>({
@@ -53,8 +67,35 @@ export default function App() {
   });
   const [exportResult, setExportResult] = useState<ExportResultMeta | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [preflightQc, setPreflightQc] = useState<PreflightQcSummary | null>(null);
+  const [previewRendererInfo, setPreviewRendererInfo] = useState<{
+    mode: 'hardware_webgl' | 'software_gl';
+    gpu: string;
+  } | null>(null);
 
   const evalNow = useMemo(() => evaluateTimeline(frame), [frame]);
+
+  const handlePreviewProfileReady = useCallback(
+    (info: { mode: 'hardware_webgl' | 'software_gl'; gpu: string }) => {
+      setPreviewRendererInfo(info);
+      if (!fxUserLockedRef.current) {
+        setEnablePostprocessing(info.mode === 'hardware_webgl');
+      }
+      setPreflightQc(stageRef.current?.getPreflightQc() ?? runPreflightQcAudit(null));
+    },
+    [],
+  );
+
+  const handleTogglePostprocessing = useCallback(() => {
+    fxUserLockedRef.current = true;
+    setEnablePostprocessing((prev) => !prev);
+  }, []);
+
+  useEffect(() => {
+    if (bibleOpen) {
+      setPreflightQc(stageRef.current?.getPreflightQc() ?? runPreflightQcAudit(null));
+    }
+  }, [bibleOpen]);
 
   const handleSeekFrame = useCallback((targetFrame: number) => {
     stageRef.current?.seekToFrame(targetFrame);
@@ -239,9 +280,11 @@ export default function App() {
           playing={playing}
           showSubtitles={showSubtitles}
           showLabels={showLabels}
+          enablePostprocessing={enablePostprocessing}
           scoreMuted={scoreMuted}
           onFrameChange={setFrame}
           onPlayStateChange={setPlaying}
+          onPreviewProfileReady={handlePreviewProfileReady}
         />
       </main>
 
@@ -253,6 +296,7 @@ export default function App() {
         progress={exportProgress}
         result={exportResult}
         error={exportError}
+        previewRendererInfo={previewRendererInfo}
         onChangeConfig={setExportConfig}
         onStartRender={handleStartExport}
         onCancelRender={handleCancelExport}
@@ -266,6 +310,9 @@ export default function App() {
       <BibleDrawer
         open={bibleOpen}
         activeSceneId={evalNow.scene.id}
+        lastExportResult={exportResult}
+        preflightQc={preflightQc}
+        previewRendererInfo={previewRendererInfo}
         onClose={() => setBibleOpen(false)}
         onJumpToScene={(targetFrame) => {
           handleSeekFrame(targetFrame);
@@ -281,12 +328,14 @@ export default function App() {
         collapsed={dockCollapsed}
         showSubtitles={showSubtitles}
         showLabels={showLabels}
+        enablePostprocessing={enablePostprocessing}
         scoreMuted={scoreMuted}
         onToggleCollapse={() => setDockCollapsed((prev) => !prev)}
         onTogglePlay={handleTogglePlay}
         onSeekFrame={handleSeekFrame}
         onToggleSubtitles={() => setShowSubtitles((prev) => !prev)}
         onToggleLabels={() => setShowLabels((prev) => !prev)}
+        onTogglePostprocessing={handleTogglePostprocessing}
         onToggleScoreMute={() => setScoreMuted((prev) => !prev)}
         onSnapshotPng={handleSnapshotPng}
       />

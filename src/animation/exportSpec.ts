@@ -49,19 +49,40 @@ export interface ExportConfig {
   includeSubtitles: boolean;
   includeLabels: boolean;
   includeAudio: boolean;
+  enablePostprocessing?: boolean;
+  enableRapierPhysics?: boolean;
 }
+
+import type { AudioMixReport } from './audioPlan';
+import type { PreflightQcSummary } from './qcChecks';
+import type { RendererDiagnostics } from './qualityProfiles';
 
 export interface ExportResultMeta {
   sessionId: string;
   downloadUrl: string;
   previewUrl: string;
+  contactSheetUrl?: string;
+  diagnosticsUrl?: string;
   filename: string;
   bytes: number;
+  sha256?: string;
   durationSec: number;
   frameCount: number;
   width: number;
   height: number;
   fps: number;
+  rendererDiagnostics?: RendererDiagnostics;
+  audioMixReport?: AudioMixReport;
+  preflightQc?: PreflightQcSummary;
+  qcSummary?: {
+    blackIntervals: number;
+    freezeIntervals: number;
+    meanVolumeDb: number | null;
+    maxVolumeDb: number | null;
+    videoCodec: string | null;
+    audioCodec: string | null;
+    audioSampleRate: number | null;
+  };
 }
 
 export function buildExportRange(scope: ExportScope, sceneId: SceneId): ExportRange {

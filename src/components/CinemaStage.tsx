@@ -1,9 +1,8 @@
 import { Play } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { AssetPipelineManager } from '../animation/assetPipeline';
 import { renderCompositeFrame, renderOverlay2dLayer } from '../animation/compositor2d';
-import { ProceduralSoundEngine } from '../animation/soundDesign';
 import {
   EXPORT_PRESETS,
   buildExportFilename,
@@ -13,6 +12,25 @@ import {
   type ExportResultMeta,
   type PackedFrameItem,
 } from '../animation/exportSpec';
+import {
+  buildAnalyticalBallisticSimulation,
+  getOrBakeRapierSimulation,
+} from '../animation/physicsSim';
+import {
+  DEFAULT_POSTPROCESSING_OVERRIDES,
+  createTaleorbitPostPipeline,
+  type PostprocessingOverrides,
+  type TaleorbitPostPipeline,
+} from '../animation/postprocessingPipeline';
+import { runPreflightQcAudit, type PreflightQcSummary } from '../animation/qcChecks';
+import {
+  QUALITY_PROFILES,
+  buildFinalExportDiagnostics,
+  probeGlRendererInfo,
+  resolvePreviewRenderDimensions,
+  type RendererDiagnostics,
+} from '../animation/qualityProfiles';
+import { ProceduralSoundEngine } from '../animation/soundDesign';
 import {
   AUDIO_SRC,
   FPS,
@@ -37,6 +55,7 @@ export interface CinemaStageHandle {
   seekToFrame: (frame: number) => void;
   setPlaying: (playing: boolean) => void;
   capturePngDataUrl: () => string | null;
+  getPreflightQc: () => PreflightQcSummary | null;
   exportMp4: (
     config: ExportConfig,
     onProgress: (progress: ExportProgress) => void,
@@ -49,27 +68,23 @@ interface CinemaStageProps {
   playing: boolean;
   showSubtitles: boolean;
   showLabels: boolean;
+  enablePostprocessing: boolean;
   scoreMuted: boolean;
   onFrameChange: (frame: number) => void;
   onPlayStateChange: (playing: boolean) => void;
   onAudioReady?: (duration: number) => void;
+  onPreviewProfileReady?: (info: { mode: 'hardware_webgl' | 'software_gl'; gpu: string }) => void;
 }
 
-const PREVIEW_WIDTH = 720;
-const PREVIEW_HEIGHT = 1280;
-
-function detectSoftwareGl(): boolean {
+function detectSoftwareGl(): { isSoftware: boolean; gpu: string } {
   try {
     const probe = document.createElement('canvas');
     const gl = probe.getContext('webgl2') as WebGL2RenderingContext | null;
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    const info = probeGlRendererInfo(gl);
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return { isSoftware: info.mode === 'software_gl', gpu: info.glRendererString };
   } catch {
-    return false;
+    return { isSoftware: true, gpu: 'Probe failed' };
   }
 }
 
@@ -80,10 +95,12 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       playing,
       showSubtitles,
       showLabels,
+      enablePostprocessing,
       scoreMuted,
       onFrameChange,
       onPlayStateChange,
       onAudioReady,
+      onPreviewProfileReady,
     },
     ref,
   ) {
@@ -97,6 +114,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       playing: false,
       showSubtitles,
       showLabels,
+      enablePostprocessing,
       scoreMuted,
       clockAnchorSec: initialFrame / FPS,
       clockAnchorPerfMs: 0,
@@ -105,16 +123,28 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
     });
     stateRef.current.showSubtitles = showSubtitles;
     stateRef.current.showLabels = showLabels;
+    stateRef.current.enablePostprocessing = enablePostprocessing;
     stateRef.current.scoreMuted = scoreMuted;
 
-    const callbacksRef = useRef({ onFrameChange, onPlayStateChange, onAudioReady });
-    callbacksRef.current = { onFrameChange, onPlayStateChange, onAudioReady };
+    const callbacksRef = useRef({
+      onFrameChange,
+      onPlayStateChange,
+      onAudioReady,
+      onPreviewProfileReady,
+    });
+    callbacksRef.current = {
+      onFrameChange,
+      onPlayStateChange,
+      onAudioReady,
+      onPreviewProfileReady,
+    };
 
     const engineRef = useRef<{
       renderer: THREE.WebGLRenderer;
       webglCanvas: HTMLCanvasElement;
       overlayCtx: CanvasRenderingContext2D;
       world: WorldHandles;
+      postPipeline: TaleorbitPostPipeline;
       requestRender: (frameOverride?: number) => void;
       tickPlayback: () => void;
       isSoftwareGl: boolean;
@@ -127,7 +157,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
     useEffect(() => {
       engineRef.current?.requestRender();
-    }, [showSubtitles, showLabels]);
+    }, [showSubtitles, showLabels, enablePostprocessing]);
 
     useEffect(() => {
       const webglCanvas = webglCanvasRef.current;
@@ -136,36 +166,64 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       const overlayCtx = overlayCanvas.getContext('2d');
       if (!overlayCtx) return;
 
-      const isSoftwareGl = detectSoftwareGl();
-      const renderW = isSoftwareGl ? 540 : PREVIEW_WIDTH;
-      const renderH = isSoftwareGl ? 960 : PREVIEW_HEIGHT;
+      const probe = detectSoftwareGl();
+      const isSoftwareGl = probe.isSoftware;
+      const previewDims = resolvePreviewRenderDimensions(
+        isSoftwareGl ? 'software_gl' : 'hardware_webgl',
+      );
+      callbacksRef.current.onPreviewProfileReady?.({
+        mode: isSoftwareGl ? 'software_gl' : 'hardware_webgl',
+        gpu: probe.gpu,
+      });
 
       const renderer = new THREE.WebGLRenderer({
         canvas: webglCanvas,
-        antialias: !isSoftwareGl,
+        antialias: previewDims.antialias,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
-      renderer.setPixelRatio(1);
-      renderer.setSize(renderW, renderH, false);
+      renderer.setPixelRatio(QUALITY_PROFILES.preview_fast.pixelRatio);
+      renderer.setSize(previewDims.width, previewDims.height, false);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
-      renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMappingExposure = QUALITY_PROFILES.preview_fast.toneMappingExposure;
+      renderer.shadowMap.enabled = previewDims.shadowMapEnabled;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
 
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const roomEnv = new RoomEnvironment();
-      const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
-      roomEnv.dispose();
-      pmrem.dispose();
-
+      const assetManager = new AssetPipelineManager();
+      let envTex: THREE.Texture | null = null;
       const world = buildTaleorbitWorld(renderer, isSoftwareGl);
-      world.scene.environment = envTex;
+
+      void assetManager.createEnvironmentMap(renderer).then(({ texture }) => {
+        if (disposed) {
+          texture.dispose();
+          return;
+        }
+        envTex = texture;
+        world.scene.environment = texture;
+        requestRender();
+      });
+
+      const postPipeline = createTaleorbitPostPipeline(renderer, world.scene, world.camera, {
+        bloomObjects: world.bloomObjects,
+        toneMappingExposure: QUALITY_PROFILES.preview_fast.toneMappingExposure,
+      });
+      postPipeline.setSize(previewDims.width, previewDims.height);
 
       if (!isSoftwareGl) {
         renderer.compile(world.scene, world.camera);
       }
+
+      // Asynchronously bake deterministic Rapier WASM volcanic ejecta & upgrade preview
+      void getOrBakeRapierSimulation()
+        .then((baked) => {
+          if (disposed) return;
+          world.setPhysicsSimulation(baked);
+          requestRender();
+        })
+        .catch(() => {
+          // Keep synchronous analytical ballistic simulation on fallback
+        });
 
       const soundEngine = new ProceduralSoundEngine();
       soundEngineRef.current = soundEngine;
@@ -178,10 +236,22 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       const drawFrame = (f: number) => {
         const ev = evaluateTimeline(f);
         world.updateForEvaluation(ev);
-        renderer.render(world.scene, world.camera);
+        const fxActive = stateRef.current.enablePostprocessing;
+        const overrides: PostprocessingOverrides = {
+          ...DEFAULT_POSTPROCESSING_OVERRIDES,
+          enabled: fxActive,
+        };
+        postPipeline.renderFrame(
+          ev,
+          overrides,
+          world.dofTargetWorld,
+          world.cameraLens.focusRange,
+          world.cameraLens.bokehScale,
+        );
         renderOverlay2dLayer(overlayCtx, world, ev, {
           showSubtitles: stateRef.current.showSubtitles,
           showLabels: stateRef.current.showLabels,
+          skipVignette: fxActive,
         });
         soundEngine.update(ev, stateRef.current.playing);
       };
@@ -285,6 +355,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         webglCanvas,
         overlayCtx,
         world,
+        postPipeline,
         requestRender,
         tickPlayback,
         isSoftwareGl,
@@ -304,8 +375,10 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         clearTimeout(frameId);
         webglCanvas.removeEventListener('webglcontextlost', handleContextLost);
         soundEngine.dispose();
+        postPipeline.dispose();
         world.dispose();
-        envTex.dispose();
+        assetManager.dispose();
+        envTex?.dispose();
         renderer.dispose();
         engineRef.current = null;
       };
@@ -367,6 +440,12 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         }
       },
 
+      getPreflightQc(): PreflightQcSummary | null {
+        const eng = engineRef.current;
+        if (!eng) return null;
+        return runPreflightQcAudit(eng.world.scene);
+      },
+
       capturePngDataUrl(): string | null {
         const eng = engineRef.current;
         const overlayCanvas = overlayCanvasRef.current;
@@ -381,18 +460,28 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         const prevW = eng.webglCanvas.width;
         const prevH = eng.webglCanvas.height;
         eng.renderer.setSize(VIDEO_WIDTH, VIDEO_HEIGHT, false);
+        eng.postPipeline.setSize(VIDEO_WIDTH, VIDEO_HEIGHT);
 
         const ev = evaluateTimeline(stateRef.current.frame);
         eng.world.updateForEvaluation(ev);
-        eng.renderer.render(eng.world.scene, eng.world.camera);
+        const fxActive = stateRef.current.enablePostprocessing;
+        eng.postPipeline.renderFrame(
+          ev,
+          { ...DEFAULT_POSTPROCESSING_OVERRIDES, enabled: fxActive },
+          eng.world.dofTargetWorld,
+          eng.world.cameraLens.focusRange,
+          eng.world.cameraLens.bokehScale,
+        );
         renderOverlay2dLayer(eng.overlayCtx, eng.world, ev, {
           showSubtitles: stateRef.current.showSubtitles,
           showLabels: stateRef.current.showLabels,
+          skipVignette: fxActive,
         });
         renderCompositeFrame(exportCtx, eng.webglCanvas, overlayCanvas);
 
         const dataUrl = exportCanvas.toDataURL('image/png');
         eng.renderer.setSize(prevW, prevH, false);
+        eng.postPipeline.setSize(prevW, prevH);
         eng.requestRender(stateRef.current.frame);
         return dataUrl;
       },
@@ -409,6 +498,8 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         const preset = EXPORT_PRESETS[config.presetId];
         const range = buildExportRange(config.scope, config.sceneId);
         const filename = buildExportFilename(config);
+        const fxEnabled = config.enablePostprocessing !== false;
+        const useRapier = config.enableRapierPhysics !== false;
 
         const exportCanvas = document.createElement('canvas');
         exportCanvas.width = preset.width;
@@ -416,17 +507,75 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         const exportCtx = exportCanvas.getContext('2d');
         if (!exportCtx) throw new Error('2D export context unavailable');
 
+        // Dedicated final_master WebGLRenderer so preview/software-GL downgrades never leak into final export
+        const finalProfile = QUALITY_PROFILES.final_master;
+        const exportWebglCanvas = document.createElement('canvas');
+        const exportRenderer = new THREE.WebGLRenderer({
+          canvas: exportWebglCanvas,
+          antialias: finalProfile.antialias,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: false,
+        });
+        exportRenderer.setPixelRatio(finalProfile.pixelRatio);
+        exportRenderer.setSize(preset.width, preset.height, false);
+        exportRenderer.outputColorSpace = THREE.SRGBColorSpace;
+        exportRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+        exportRenderer.toneMappingExposure = finalProfile.toneMappingExposure;
+        exportRenderer.shadowMap.enabled = finalProfile.shadowMapEnabled;
+        exportRenderer.shadowMap.type = THREE.PCFShadowMap;
+
+        const exportAssetManager = new AssetPipelineManager();
+        const { texture: exportEnvTex } = await exportAssetManager.createEnvironmentMap(exportRenderer);
+
+        // Always build export world with full shadows enabled (isSoftwareGl=false)
+        const exportWorld = buildTaleorbitWorld(exportRenderer, false);
+        exportWorld.scene.environment = exportEnvTex;
+
+        if (useRapier) {
+          try {
+            const baked = await getOrBakeRapierSimulation();
+            exportWorld.setPhysicsSimulation(baked);
+          } catch {
+            exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
+          }
+        } else {
+          exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
+        }
+
+        const exportPostPipeline = createTaleorbitPostPipeline(
+          exportRenderer,
+          exportWorld.scene,
+          exportWorld.camera,
+          {
+            bloomObjects: exportWorld.bloomObjects,
+            toneMappingExposure: finalProfile.toneMappingExposure,
+          },
+        );
+        exportPostPipeline.setSize(preset.width, preset.height);
+
+        const fxOverrides: PostprocessingOverrides = {
+          ...DEFAULT_POSTPROCESSING_OVERRIDES,
+          enabled: fxEnabled,
+        };
+        const sampleEv = evaluateTimeline(range.startFrame);
+        const activeEffects = exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
+        const preflightQc = runPreflightQcAudit(exportWorld.scene);
+
+        const rendererDiagnostics: RendererDiagnostics = buildFinalExportDiagnostics({
+          renderer: exportRenderer,
+          width: preset.width,
+          height: preset.height,
+          environmentMapActive: true,
+          postprocessingEnabled: fxEnabled,
+          activeEffects,
+          physicsEngine: exportWorld.physicsEngine,
+        });
+
         stateRef.current.playing = false;
         audioRef.current?.pause();
         callbacksRef.current.onPlayStateChange(false);
         eng.exportBusy = true;
 
-        const prevW = eng.webglCanvas.width;
-        const prevH = eng.webglCanvas.height;
-        eng.renderer.setSize(preset.width, preset.height, false);
-
-        let activeSessionId: string | null = null;
-        let completed = false;
         const renderStartPerf = performance.now();
 
         try {
@@ -434,7 +583,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
           onProgress({
             pct: 1,
-            status: 'Creating server render session...',
+            status: 'Creating server render session & running preflight QC...',
             phase: 'preparing',
             renderedFrames: 0,
             totalFrames: range.frameCount,
@@ -455,11 +604,12 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
               crf: preset.crf,
               includeAudio: config.includeAudio,
               filename,
+              rendererDiagnostics,
+              preflightQc,
             }),
           });
           if (!startRes.ok) throw new Error('Failed to start MP4 export session');
           const { sessionId } = (await startRes.json()) as { sessionId: string };
-          activeSessionId = sessionId;
 
           const BATCH_SIZE = 12;
           let batch: PackedFrameItem[] = [];
@@ -487,15 +637,22 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
             const absFrame = range.startFrame + seq;
             const ev = evaluateTimeline(absFrame);
-            eng.world.updateForEvaluation(ev);
-            eng.renderer.render(eng.world.scene, eng.world.camera);
-            renderOverlay2dLayer(eng.overlayCtx, eng.world, ev, {
+            exportWorld.updateForEvaluation(ev);
+            exportPostPipeline.renderFrame(
+              ev,
+              fxOverrides,
+              exportWorld.dofTargetWorld,
+              exportWorld.cameraLens.focusRange,
+              exportWorld.cameraLens.bokehScale,
+            );
+            renderOverlay2dLayer(eng.overlayCtx, exportWorld, ev, {
               showSubtitles: config.includeSubtitles,
               showLabels: config.includeLabels,
+              skipVignette: fxEnabled,
             });
             renderCompositeFrame(
               exportCtx,
-              eng.webglCanvas,
+              exportWebglCanvas,
               overlayCanvas,
               preset.width,
               preset.height,
@@ -529,7 +686,6 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
                 etaSec,
               });
               callbacksRef.current.onFrameChange(absFrame);
-              // Yield briefly to keep Cancel button & UI responsive
               await new Promise((r) => setTimeout(r, 0));
             }
           }
@@ -539,7 +695,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           onProgress({
             pct: 90,
             status: config.includeAudio
-              ? 'Encoding H.264 video & muxing narration audio via FFmpeg...'
+              ? 'Synthesizing procedural audio bed & muxing H.264/AAC via FFmpeg...'
               : 'Encoding H.264 video via FFmpeg...',
             phase: 'encoding',
             renderedFrames: range.frameCount,
@@ -552,18 +708,21 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal,
-            body: JSON.stringify({ fps: FPS }),
+            body: JSON.stringify({
+              fps: FPS,
+              rendererDiagnostics,
+              preflightQc,
+            }),
           });
           if (!finRes.ok) {
             const errJson = (await finRes.json().catch(() => ({}))) as { error?: string };
             throw new Error(errJson.error || 'FFmpeg muxing failed');
           }
           const result = (await finRes.json()) as ExportResultMeta;
-          completed = true;
 
           onProgress({
             pct: 100,
-            status: 'MP4 export complete',
+            status: 'MP4 export & 8-point QC verification complete',
             phase: 'done',
             renderedFrames: range.frameCount,
             totalFrames: range.frameCount,
@@ -572,11 +731,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           });
           return result;
         } finally {
-          if (!completed && activeSessionId) {
-            void fetch(`/api/export/${activeSessionId}`, { method: 'DELETE' }).catch(() => {});
-          }
+          exportPostPipeline.dispose();
+          exportWorld.dispose();
+          exportAssetManager.dispose();
+          exportEnvTex.dispose();
+          exportRenderer.dispose();
+          exportRenderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext();
           eng.exportBusy = false;
-          eng.renderer.setSize(prevW, prevH, false);
           eng.requestRender(stateRef.current.frame);
         }
       },

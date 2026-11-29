@@ -9,6 +9,7 @@ const _proj = new THREE.Vector3();
 export interface CompositeOptions {
   showSubtitles: boolean;
   showLabels: boolean;
+  skipVignette?: boolean;
 }
 
 /**
@@ -28,12 +29,14 @@ export function renderOverlay2dLayer(
 
   targetCtx.clearRect(0, 0, w, h);
 
-  // 1. Subtle atmospheric vignette (restrained)
-  const vig = targetCtx.createRadialGradient(w * 0.5, h * 0.45, w * 0.28, w * 0.5, h * 0.5, h * 0.65);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(10,12,18,0.34)');
-  targetCtx.fillStyle = vig;
-  targetCtx.fillRect(0, 0, w, h);
+  // 1. Subtle atmospheric vignette (skipped when 3D postprocessing VignetteEffect is active)
+  if (!opts.skipVignette) {
+    const vig = targetCtx.createRadialGradient(w * 0.5, h * 0.45, w * 0.28, w * 0.5, h * 0.5, h * 0.65);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(10,12,18,0.34)');
+    targetCtx.fillStyle = vig;
+    targetCtx.fillRect(0, 0, w, h);
+  }
 
   // 2. Project & draw flat-2D CHAR-01 anchored to 3D ground point
   if (world.charVisible) {

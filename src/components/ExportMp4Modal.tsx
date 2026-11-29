@@ -1,4 +1,15 @@
-import { CheckCircle2, Download, Film, Loader2, RotateCcw, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileJson,
+  Film,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { useState } from 'react';
 import {
   EXPORT_PRESETS,
   buildExportFilename,
@@ -10,6 +21,7 @@ import {
   type ExportResultMeta,
   type ExportScope,
 } from '../animation/exportSpec';
+import { validateMp4ResponsePayload } from '../animation/mp4Validation';
 import { FPS, SCENES, formatTimecode, type SceneId } from '../animation/timeline';
 import type { ExportProgress } from './CinemaStage';
 
@@ -20,6 +32,7 @@ interface ExportMp4ModalProps {
   progress: ExportProgress;
   result: ExportResultMeta | null;
   error: string | null;
+  previewRendererInfo?: { mode: 'hardware_webgl' | 'software_gl'; gpu: string } | null;
   onChangeConfig: (next: ExportConfig) => void;
   onStartRender: () => void;
   onCancelRender: () => void;
@@ -34,12 +47,16 @@ export function ExportMp4Modal({
   progress,
   result,
   error,
+  previewRendererInfo,
   onChangeConfig,
   onStartRender,
   onCancelRender,
   onResetResult,
   onClose,
 }: ExportMp4ModalProps) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
   if (!open) return null;
 
   const range = buildExportRange(config.scope, config.sceneId);
@@ -50,13 +67,51 @@ export function ExportMp4Modal({
   const setSceneId = (sceneId: SceneId) => onChangeConfig({ ...config, sceneId });
   const setPresetId = (presetId: ExportPresetId) => onChangeConfig({ ...config, presetId });
 
+  const handleVerifiedDownload = async () => {
+    if (!result || downloading) return;
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      const res = await fetch(result.downloadUrl, { credentials: 'same-origin' });
+      const contentType = res.headers.get('content-type');
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const check = validateMp4ResponsePayload({
+        status: res.status,
+        contentType,
+        bytes,
+        minBytes: 1024,
+      });
+      if (!check.ok) {
+        setDownloadError(check.reason);
+        return;
+      }
+
+      const blob = new Blob([bytes], { type: 'video/mp4' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(
+        `MP4 download failed verification: ${(err as Error).message || 'Network error'}`,
+      );
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
-        className="w-full max-w-lg rounded-2xl border border-[#2B3240] bg-[#12161F] text-[#F1ECE2] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#2B3240] bg-[#12161F] text-[#F1ECE2] shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#222936] bg-[#161B26]">
@@ -69,7 +124,7 @@ export function ExportMp4Modal({
                 Export MP4 Video
               </h2>
               <p className="text-[11px] text-[#949EAE] font-mono-tabular">
-                H.264 · {FPS} FPS · {preset.width}×{preset.height}
+                H.264 · {FPS} FPS · {preset.width}×{preset.height} · Final Master Profile
               </p>
             </div>
           </div>
@@ -86,7 +141,7 @@ export function ExportMp4Modal({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-5">
+        <div className="p-5 space-y-4">
           {rendering ? (
             <div className="space-y-4 py-2" data-testid="export-rendering-state">
               <div className="flex items-center justify-between text-xs">
@@ -143,10 +198,42 @@ export function ExportMp4Modal({
             </div>
           ) : result ? (
             <div className="space-y-4" data-testid="export-complete-state">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#9EE3B0]">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>MP4 rendered and audio muxed successfully</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#9EE3B0]">
+                <span className="inline-flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    MP4 rendered ({result.audioMixReport?.includedTracks.join(' + ') || 'video-only'})
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-[#9AA3B2]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#9EE3B0]" />
+                  ftyp verified
+                </span>
               </div>
+
+              {result.rendererDiagnostics && result.rendererDiagnostics.limitations.length > 0 && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-[#614A25] bg-[#241C11] px-3 py-2 text-[11px] text-[#F2D399] space-y-1"
+                >
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Renderer Quality Limitation Notice</span>
+                  </div>
+                  {result.rendererDiagnostics.limitations.map((lim) => (
+                    <div key={lim}>{lim}</div>
+                  ))}
+                </div>
+              )}
+
+              {downloadError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[#5B2A2D] bg-[#281618] px-3.5 py-2.5 text-xs text-[#F5B4AE]"
+                >
+                  {downloadError}
+                </div>
+              )}
 
               <div className="flex justify-center rounded-xl border border-[#262D3B] bg-[#0B0E14] p-3">
                 <video
@@ -155,7 +242,7 @@ export function ExportMp4Modal({
                   controls
                   playsInline
                   preload="metadata"
-                  className="max-h-[300px] aspect-[9/16] rounded-lg bg-black"
+                  className="max-h-[260px] aspect-[9/16] rounded-lg bg-black"
                 />
               </div>
 
@@ -186,23 +273,88 @@ export function ExportMp4Modal({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
+              {/* Technical QC & Hash Summary */}
+              <div className="rounded-xl border border-[#232A37] bg-[#141923] p-3 text-[11px] space-y-1 text-[#B6BDC9] font-mono-tabular">
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#8C96A6]">Renderer:</span>
+                  <span className="truncate">
+                    {result.rendererDiagnostics?.rendererMode ?? 'unknown'} · AA:{' '}
+                    {String(result.rendererDiagnostics?.actualAntialias ?? false)} · Shadows:{' '}
+                    {String(result.rendererDiagnostics?.shadowMapEnabled ?? false)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#8C96A6]">Post-FX / Physics:</span>
+                  <span className="truncate">
+                    {result.rendererDiagnostics?.postprocessingEnabled
+                      ? result.rendererDiagnostics.activeEffects?.join(', ') || 'On'
+                      : 'Off'}{' '}
+                    · {result.rendererDiagnostics?.physicsEngine ?? 'analytical'}
+                  </span>
+                </div>
+                {result.preflightQc && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C96A6]">Preflight QC:</span>
+                    <span>
+                      Continuity:{result.preflightQc.continuity.passed}/
+                      {result.preflightQc.continuity.total} · Clipping:
+                      {result.preflightQc.cameraClipping.ok ? 'PASS' : 'FAIL'} · Tex:
+                      {result.preflightQc.texturesAndMaterials
+                        ? `${result.preflightQc.texturesAndMaterials.defects.length} defect(s)`
+                        : 'n/a'}
+                    </span>
+                  </div>
+                )}
+                {result.qcSummary && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C96A6]">QC Probes:</span>
+                    <span>
+                      Black:{result.qcSummary.blackIntervals} Freeze:{result.qcSummary.freezeIntervals}{' '}
+                      Peak:{result.qcSummary.maxVolumeDb ?? 'n/a'} dB
+                    </span>
+                  </div>
+                )}
+                {result.sha256 && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#8C96A6]">SHA-256:</span>
+                    <span className="truncate max-w-[300px]">{result.sha256}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDownloadError(null);
+                      onResetResult();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2C3444] bg-[#191F2B] hover:bg-[#222938] text-xs font-medium text-[#D8D3C8] transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Render Another</span>
+                  </button>
+                  {result.diagnosticsUrl && (
+                    <a
+                      href={result.diagnosticsUrl}
+                      download={`taleorbit_diagnostics_${result.sessionId}.json`}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2C3444] bg-[#191F2B] hover:bg-[#222938] text-xs font-medium text-[#D8D3C8] transition-colors"
+                    >
+                      <FileJson className="w-3.5 h-3.5" />
+                      <span>Diagnostics</span>
+                    </a>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={onResetResult}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#2C3444] bg-[#191F2B] hover:bg-[#222938] text-xs font-medium text-[#D8D3C8] transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Render Another</span>
-                </button>
-                <a
-                  href={result.downloadUrl}
-                  download={result.filename}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D97736] hover:bg-[#E28546] text-[#111318] text-xs font-semibold transition-colors"
+                  disabled={downloading}
+                  onClick={handleVerifiedDownload}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D97736] hover:bg-[#E28546] disabled:opacity-60 text-[#111318] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download MP4</span>
-                </a>
+                  <span>{downloading ? 'Verifying MP4...' : 'Download Verified MP4'}</span>
+                </button>
               </div>
             </div>
           ) : (
@@ -213,6 +365,14 @@ export function ExportMp4Modal({
                   className="rounded-lg border border-[#5B2A2D] bg-[#281618] px-3.5 py-2.5 text-xs text-[#F5B4AE]"
                 >
                   {error}
+                </div>
+              )}
+
+              {previewRendererInfo?.mode === 'software_gl' && (
+                <div className="rounded-lg border border-[#4E3E22] bg-[#1F1A12] px-3.5 py-2 text-[11px] text-[#E6C78A]">
+                  Preview is running on software WebGL ({previewRendererInfo.gpu}). Final export uses
+                  an isolated <span className="font-mono-tabular">final_master</span> renderer with
+                  shadows and MSAA requested, and records actual GPU/AA diagnostics in the manifest.
                 </div>
               )}
 
@@ -306,10 +466,12 @@ export function ExportMp4Modal({
                 </div>
               </fieldset>
 
-              {/* Burn-in & Audio Options */}
+              {/* Burn-in, FX & Audio Options */}
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-[#D8D3C8]">Layers &amp; Audio</div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="text-xs font-semibold text-[#D8D3C8]">
+                  Layers, FX &amp; Audio
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <label className="flex items-center gap-2 rounded-lg border border-[#252C3A] bg-[#161B25] px-3 py-2 text-xs text-[#D8D3C8] cursor-pointer">
                     <input
                       type="checkbox"
@@ -341,7 +503,29 @@ export function ExportMp4Modal({
                       }
                       className="accent-[#D97736]"
                     />
-                    <span>Narration</span>
+                    <span>Full Mix</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-[#252C3A] bg-[#161B25] px-3 py-2 text-xs text-[#D8D3C8] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.enablePostprocessing !== false}
+                      onChange={(e) =>
+                        onChangeConfig({ ...config, enablePostprocessing: e.target.checked })
+                      }
+                      className="accent-[#D97736]"
+                    />
+                    <span>Post-FX</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-[#252C3A] bg-[#161B25] px-3 py-2 text-xs text-[#D8D3C8] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.enableRapierPhysics !== false}
+                      onChange={(e) =>
+                        onChangeConfig({ ...config, enableRapierPhysics: e.target.checked })
+                      }
+                      className="accent-[#D97736]"
+                    />
+                    <span>Rapier Physics</span>
                   </label>
                 </div>
               </div>

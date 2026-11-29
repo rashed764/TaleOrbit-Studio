@@ -358,3 +358,24 @@ export function formatTimecode(seconds: number): string {
   const hundredths = Math.floor((safe % 1) * 100);
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
+
+/**
+ * Generates canonical Markdown timing table directly from SCENES (single source of truth).
+ */
+export function generateTimelineMarkdown(): string {
+  const lines = [
+    '# TALEORBIT — Canonical Audio-Synced Timeline',
+    '',
+    `Master Audio: \`${AUDIO_SRC}\` (${DURATION_SEC.toFixed(6)}s · ${FPS} FPS · ${TOTAL_FRAMES} frames)`,
+    '',
+    '| Scene | Window | Frames | Env | Title | Camera Intent |',
+    '|---|---|---|---|---|---|',
+  ];
+  for (const sc of SCENES) {
+    lines.push(
+      `| ${sc.id} | ${formatTimecode(sc.startSec)}–${formatTimecode(sc.endSec)} | ${sc.startFrame}–${sc.endFrame} | ${sc.envId} | ${sc.title} | ${sc.cameraIntent} |`,
+    );
+  }
+  lines.push('');
+  return lines.join('\n');
+}

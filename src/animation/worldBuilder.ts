@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import { createStylizedPbrMaps } from './assetPipeline';
+import { evaluateCameraChoreography, type CameraEvaluation } from './cameraChoreography';
+import {
+  EJECTA_BODY_COUNT,
+  buildAnalyticalBallisticSimulation,
+  sampleBakedEjecta,
+  type BakedPhysicsSimulation,
+} from './physicsSim';
 import {
   createContactShadowTexture,
   createEarthCartographyTexture,
@@ -6,7 +14,7 @@ import {
   createParticleSpriteTexture,
   createPlankedWallTexture,
 } from './proceduralTextures';
-import { clamp01, lerp, smoothstep, type TimelineEvaluation } from './timeline';
+import { lerp, smoothstep, type TimelineEvaluation } from './timeline';
 
 const INK_COLOR = 0x351f22;
 
@@ -38,6 +46,17 @@ export interface WorldHandles {
   /** World-space position of CHAR-01's feet for 2D projection */
   charAnchorWorld: THREE.Vector3;
   charVisible: boolean;
+  /** Active runtime prop continuity states for executable verification */
+  activeProps: Record<string, { visible: boolean; state: string }>;
+  /** Objects marked for selective postprocessing bloom (magma, SO2, aerosols, globe pins) */
+  bloomObjects: THREE.Object3D[];
+  /** Current deterministic camera choreography & DOF lens metadata */
+  cameraLens: CameraEvaluation;
+  /** World-space focus target for DepthOfFieldEffect */
+  dofTargetWorld: THREE.Vector3;
+  /** Active baked physics simulation engine id */
+  physicsEngine: BakedPhysicsSimulation['engine'];
+  setPhysicsSimulation: (sim: BakedPhysicsSimulation) => void;
   /** Project 3D scientific anchor points into 2D screen coordinates */
   callouts: {
     id: string;
@@ -95,6 +114,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   groundTex.anisotropy = maxAniso;
   const earthTex = createEarthCartographyTexture();
   earthTex.anisotropy = maxAniso;
+  const basaltPbr = createStylizedPbrMaps({ variant: 'volcanic_basalt', repeat: 3 });
+  const stonePbr = createStylizedPbrMaps({ variant: 'weathered_stone', repeat: 2 });
 
   const disposables: { dispose: () => void }[] = [
     contactTex,
@@ -103,6 +124,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     barnWoodTex,
     groundTex,
     earthTex,
+    basaltPbr,
+    stonePbr,
   ];
   const track = <T extends { dispose: () => void }>(obj: T): T => {
     disposables.push(obj);
@@ -226,7 +249,16 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   farmhouse.position.set(-3.6, 0, -5.0);
   farmhouse.rotation.y = 0.28;
 
-  const stoneMat = track(new THREE.MeshStandardMaterial({ color: 0x767470, roughness: 0.9 }));
+  const stoneMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x9b9892,
+      map: stonePbr.albedoMap,
+      roughnessMap: stonePbr.roughnessMap,
+      bumpMap: stonePbr.bumpMap,
+      bumpScale: 0.03,
+      roughness: 0.9,
+    }),
+  );
   const houseWallMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, map: clapboardTex, roughness: 0.78 }));
   const roofSlateMat = track(new THREE.MeshStandardMaterial({ color: 0x454a54, roughness: 0.82 }));
   const windowGlowMat = track(
@@ -371,6 +403,40 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   scaleArm.rotation.z = -0.18;
   crateGroup.add(scaleArm);
   env01Group.add(crateGroup);
+
+  // PROP-01: Woven Seed Basket beside split-rail fence (Scene 01 post-planting, Scene 03 empty, Scene 09 frost-dusted)
+  const basketGroup = new THREE.Group();
+  basketGroup.position.set(-1.65, 0, -1.25);
+  const basketMat = track(new THREE.MeshStandardMaterial({ color: 0xc89e59, roughness: 0.88 }));
+  const basketBody = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.2, 0.34, 12)), basketMat);
+  basketBody.position.y = 0.17;
+  basketBody.castShadow = true;
+  addInkEdges(basketBody, 25);
+  basketGroup.add(basketBody);
+
+  const basketRim = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.28, 0.032, 8, 16)),
+    track(new THREE.MeshStandardMaterial({ color: 0x9f7438, roughness: 0.82 })),
+  );
+  basketRim.rotation.x = Math.PI / 2;
+  basketRim.position.y = 0.34;
+  basketGroup.add(basketRim);
+
+  const basketSeeds = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+    track(new THREE.MeshStandardMaterial({ color: 0xe6c15c, roughness: 0.72 })),
+  );
+  basketSeeds.scale.set(1, 0.35, 1);
+  basketSeeds.position.y = 0.3;
+  basketGroup.add(basketSeeds);
+
+  const basketFrost = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.29, 0.285, 0.05, 12)),
+    track(new THREE.MeshStandardMaterial({ color: 0xe6f0f7, roughness: 0.65 })),
+  );
+  basketFrost.position.y = 0.34;
+  basketGroup.add(basketFrost);
+  env01Group.add(basketGroup);
 
   // Contact shadow disc under CHAR-01
   const charShadow = new THREE.Mesh(
@@ -519,12 +585,22 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     new THREE.Vector2(0.0, 4.2),
   ];
   const volcanoGeo = track(new THREE.LatheGeometry(volcanoProfile, 24));
-  const volcanoMat = track(new THREE.MeshStandardMaterial({ color: 0x52453d, roughness: 0.92 }));
+  const volcanoMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xbda799,
+      map: basaltPbr.albedoMap,
+      roughnessMap: basaltPbr.roughnessMap,
+      bumpMap: basaltPbr.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.92,
+    }),
+  );
   const volcanoMesh = new THREE.Mesh(volcanoGeo, volcanoMat);
+  volcanoMesh.name = 'MountTamboraCone';
   addInkEdges(volcanoMesh, 30);
   env03Group.add(volcanoMesh);
 
-  // Glowing caldera core
+  // Glowing caldera core (targeted by SelectiveBloomEffect)
   const magmaMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xff6a1a,
@@ -534,6 +610,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     }),
   );
   const magmaCore = new THREE.Mesh(track(new THREE.CircleGeometry(0.95, 16)), magmaMat);
+  magmaCore.name = 'TamboraMagmaCore';
   magmaCore.rotation.x = -Math.PI / 2;
   magmaCore.position.y = 4.65;
   env03Group.add(magmaCore);
@@ -553,7 +630,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     new THREE.MeshStandardMaterial({
       color: 0xf4c96b,
       emissive: 0xe6a832,
-      emissiveIntensity: 0.6,
+      emissiveIntensity: 0.72,
       transparent: true,
       opacity: 0.52,
       roughness: 0.4,
@@ -563,6 +640,31 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     const gas = new THREE.Mesh(track(new THREE.SphereGeometry(0.42 + (i % 3) * 0.14, 12, 12)), so2Mat);
     env03Group.add(gas);
     so2StreamPuffs.push(gas);
+  }
+
+  // Deterministic Rapier-baked ballistic volcanic tephra boulders (Scene 05)
+  let activePhysicsSim: BakedPhysicsSimulation = buildAnalyticalBallisticSimulation();
+  const ejectaMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x6e4a3d,
+      map: basaltPbr.albedoMap,
+      roughnessMap: basaltPbr.roughnessMap,
+      emissive: 0xff4b14,
+      emissiveIntensity: 0.95,
+      roughness: 0.84,
+    }),
+  );
+  const volcanicEjectaMeshes: THREE.Mesh[] = [];
+  const ejectaBaseGeo = track(new THREE.DodecahedronGeometry(1.0, 0));
+  for (let i = 0; i < EJECTA_BODY_COUNT; i++) {
+    const boulder = new THREE.Mesh(ejectaBaseGeo, ejectaMat);
+    boulder.name = `TamboraEjecta_${i}`;
+    boulder.scale.setScalar(activePhysicsSim.radii[i]);
+    boulder.castShadow = true;
+    addInkEdges(boulder, 28);
+    boulder.visible = false;
+    env03Group.add(boulder);
+    volcanicEjectaMeshes.push(boulder);
   }
 
   // =========================================================================
@@ -788,11 +890,47 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   const _warmStem = new THREE.Color(0x5c9b38);
   const _deadStem = new THREE.Color(0x7c6f4a);
 
+  const _ejectaPos = new THREE.Vector3();
+  const _ejectaQuat = new THREE.Quaternion();
+  const _dofTargetWorld = new THREE.Vector3();
+  const bloomObjects: THREE.Object3D[] = [
+    magmaCore,
+    ...so2StreamPuffs,
+    ...volcanicEjectaMeshes,
+    ...so2Molecules,
+    ...aerosolClusters,
+    nePin,
+    sumbawaPin,
+    euPin,
+  ];
+
+  const activeProps: Record<string, { visible: boolean; state: string }> = {};
+
   const handles: WorldHandles = {
     scene,
     camera,
     charAnchorWorld,
     charVisible: true,
+    activeProps,
+    bloomObjects,
+    cameraLens: {
+      sceneId: '01',
+      fovDeg: 54,
+      focusDistance: 8.6,
+      focusRange: 6.5,
+      bokehScale: 1.2,
+      narrativePurpose: '',
+      mode: 'eased_keyframes',
+    },
+    dofTargetWorld: _dofTargetWorld,
+    physicsEngine: activePhysicsSim.engine,
+    setPhysicsSimulation(sim: BakedPhysicsSimulation) {
+      activePhysicsSim = sim;
+      handles.physicsEngine = sim.engine;
+      for (let i = 0; i < volcanicEjectaMeshes.length; i++) {
+        volcanicEjectaMeshes[i].scale.setScalar(sim.radii[i] ?? 0.2);
+      }
+    },
     callouts,
     updateForEvaluation(ev: TimelineEvaluation) {
       const { scene: sc, sceneProgress: p, frame, coldFactor } = ev;
@@ -805,9 +943,11 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       env04Group.visible = false;
       env05Group.visible = false;
       crateGroup.visible = false;
+      basketGroup.visible = false;
       sunRaysGroup.visible = false;
       charShadow.visible = false;
       handles.charVisible = false;
+      for (const key of Object.keys(activeProps)) delete activeProps[key];
       for (const c of callouts) c.visible = false;
 
       // Default light reset
@@ -849,20 +989,48 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           st.group.scale.y = lerp(1.0, 0.68, damage);
         }
 
-        // Snow & Rain particles
+        // Snow, Rain & PROP-01 / PROP-04 continuity states
         let snowOpacity = 0;
         let rainOpacity = 0;
         if (sc.id === '01') {
           snowOpacity = smoothstep(0.48, 0.85, p) * 0.92;
+          // Held by CHAR-01 when p < 0.52; resting near fence when >= 0.52
+          basketGroup.visible = p >= 0.52;
+          basketGroup.rotation.set(0, 0.2, 0);
+          basketMat.color.setHex(0xc89e59);
+          basketSeeds.visible = true;
+          basketFrost.visible = false;
+          activeProps['PROP-01'] = { visible: true, state: 'full_golden_seeds' };
+          activeProps['PROP-02'] = { visible: true, state: 'dry_timber' };
+          activeProps['PROP-03'] = { visible: true, state: 'upright_green_shoots' };
         } else if (sc.id === '03') {
           rainOpacity = p < 0.65 ? 0.62 : lerp(0.62, 0.15, (p - 0.65) / 0.35);
           snowOpacity = smoothstep(0.45, 0.72, p) * 0.88;
           crateGroup.visible = p > 0.48;
+          basketGroup.visible = true;
+          basketGroup.rotation.set(0, 0.35, 0);
+          basketMat.color.setHex(0xa8834a);
+          basketSeeds.visible = false;
+          basketFrost.visible = false;
+          activeProps['PROP-01'] = { visible: true, state: 'empty_abandoned_beside_fence' };
+          activeProps['PROP-02'] = { visible: true, state: 'wet_darkened_timber' };
+          activeProps['PROP-03'] = { visible: true, state: 'rain_soaked_drooping' };
+          activeProps['PROP-04'] = { visible: crateGroup.visible, state: 'sparse_scarcity_crate' };
         } else if (sc.id === '09') {
           snowOpacity = 0.75;
           rainOpacity = 0.25;
+          basketGroup.visible = true;
+          basketGroup.rotation.set(0.08, 0.42, 0.12);
+          basketMat.color.setHex(0x8a704c);
+          basketSeeds.visible = false;
+          basketFrost.visible = true;
+          activeProps['PROP-01'] = { visible: true, state: 'weathered_frost_dusted' };
+          activeProps['PROP-02'] = { visible: true, state: 'frost_rimmed_timber' };
+          activeProps['PROP-03'] = { visible: true, state: 'wilted_stunted_frosted' };
         } else if (sc.id === '10') {
           snowOpacity = 0.65;
+          activeProps['PROP-02'] = { visible: true, state: 'frost_rimmed_aerial' };
+          activeProps['PROP-03'] = { visible: true, state: 'wilted_aerial' };
         }
 
         snowMat.opacity = snowOpacity;
@@ -898,27 +1066,16 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           rainGeo.attributes.position.needsUpdate = true;
         }
 
-        // Camera & CHAR-01 staging per scene
+        // CHAR-01 staging per ENV-01 scene
         if (sc.id === '01') {
           charAnchorWorld.set(-0.6, 0.08, 2.2);
           charShadow.position.set(-0.6, 0.06, 2.2);
-          _camPos.set(lerp(-0.9, -0.25, p), lerp(2.35, 2.05, p), lerp(8.4, 7.2, p));
-          _camTarget.set(-0.1, lerp(0.95, 1.35, p), -1.4);
         } else if (sc.id === '03') {
-          // Pan from wet rows over to farmer & sparse grain crate
           charAnchorWorld.set(-0.4, 0.08, 1.8);
           charShadow.position.set(-0.4, 0.06, 1.8);
-          _camPos.set(lerp(-2.1, 1.35, p), lerp(2.05, 2.2, p), lerp(7.4, 8.0, p));
-          _camTarget.set(lerp(-0.4, 0.65, p), 1.0, -0.4);
         } else if (sc.id === '09') {
           charAnchorWorld.set(-0.5, 0.08, 2.1);
           charShadow.position.set(-0.5, 0.06, 2.1);
-          _camPos.set(lerp(0.8, 0.15, p), lerp(2.2, 1.95, p), lerp(8.2, 6.9, p));
-          _camTarget.set(-0.2, 1.05, -0.8);
-        } else {
-          // Scene 10: Wide aerial retreat over ENV-01
-          _camPos.set(lerp(0.6, 3.6, p), lerp(3.4, 10.4, p), lerp(9.2, 18.6, p));
-          _camTarget.set(0, 0.9, -3.5);
         }
       }
 
@@ -932,8 +1089,6 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         fog.density = 0.015;
 
         ruralVignette.position.y = lerp(-2.2, 0.38, smoothstep(0.35, 0.72, p));
-        _camPos.set(lerp(0, 0.3, p), lerp(11.6, 5.4, p), lerp(7.8, 9.2, p));
-        _camTarget.set(0, 0.4, 0.2);
       }
 
       // -------------------------------------------------------------------
@@ -971,11 +1126,18 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           gas.visible = erupt > 0.32;
         }
 
+        for (let i = 0; i < volcanicEjectaMeshes.length; i++) {
+          const boulder = volcanicEjectaMeshes[i];
+          const ok = sampleBakedEjecta(activePhysicsSim, i, frame, _ejectaPos, _ejectaQuat);
+          boulder.visible = ok;
+          if (ok) {
+            boulder.position.copy(_ejectaPos);
+            boulder.quaternion.copy(_ejectaQuat);
+          }
+        }
+
         callouts[0].visible = true; // MOUNT TAMBORA · SUMBAWA · APRIL 1815
         tamboraAnchor.set(0, 6.2, 0);
-
-        _camPos.set(lerp(1.5, 0.3, p), lerp(5.0, 7.2, p), lerp(24.5, 22.0, p));
-        _camTarget.set(0, lerp(3.8, 6.4, p), 0);
       }
 
       // -------------------------------------------------------------------
@@ -1017,14 +1179,10 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           ashWorldAnchor.set(-1.6, 3.6, 0);
           callouts[2].visible = true;
           so2WorldAnchor.set(0, lerp(4.8, 9.6, p), 0);
-          _camPos.set(0, lerp(3.8, 9.6, p), 11.4);
-          _camTarget.set(0, lerp(4.2, 9.8, p), 0);
         } else {
           callouts[3].visible = p > 0.25;
           callouts[3].sublabel = 'MACRO SCIENTIFIC VIEW';
           aerosolWorldAnchor.set(0, 12.2, 0);
-          _camPos.set(Math.sin(p * 0.8) * 7.4, 10.5, Math.cos(p * 0.8) * 7.4);
-          _camTarget.set(0, 10.4, 0);
         }
       }
 
@@ -1050,10 +1208,6 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           arcToNE.visible = true;
           arcToEU.visible = false;
           beltMat.opacity = 0;
-
-          const dist = lerp(11.4, 13.6, Math.sin(p * Math.PI));
-          _camPos.set(0, lerp(2.4, -0.4, p), dist);
-          _camTarget.set(0, 0, 0);
         } else if (sc.id === '08') {
           const rotY = -3.63 + p * 2.5;
           earthMesh.rotation.y = rotY;
@@ -1077,9 +1231,6 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           aerosolWorldAnchor.set(-1.1, 3.8, 1.0);
           callouts[4].visible = p > 0.32;
           sunScatterAnchor.set(3.2, 2.9, 1.3);
-
-          _camPos.set(lerp(0.8, 1.4, p), 1.5, lerp(16.6, 18.0, p));
-          _camTarget.set(0.75, 0.1, 0);
         } else {
           // Scene 11: Final balanced perspective showing Indonesia & distant ocean reach
           const rotY = lerp(-3.3, -1.1, p);
@@ -1091,11 +1242,17 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           arcToNE.visible = true;
           arcToEU.visible = true;
           beltMat.opacity = 0.55;
-          _camPos.set(0, lerp(1.1, 2.0, p), lerp(12.6, 15.2, p));
-          _camTarget.set(0, -0.1, 0);
         }
       }
 
+      // Deterministic Spline/Keyframe Camera Choreography + Lens Control
+      const camEval = evaluateCameraChoreography(ev, _camPos, _camTarget);
+      handles.cameraLens = camEval;
+      _dofTargetWorld.copy(_camTarget);
+      if (Math.abs(camera.fov - camEval.fovDeg) > 0.01) {
+        camera.fov = camEval.fovDeg;
+        camera.updateProjectionMatrix();
+      }
       camera.position.copy(_camPos);
       camera.lookAt(_camTarget);
       camera.updateMatrixWorld();

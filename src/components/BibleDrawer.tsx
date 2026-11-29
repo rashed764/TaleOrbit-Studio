@@ -1,41 +1,166 @@
-import { X } from 'lucide-react';
-import { useState } from 'react';
-import { CHARACTER_BIBLE, ENVIRONMENT_BIBLE, PROP_BIBLE } from '../animation/continuity';
-import { SCENES, formatTimecode, type SceneId } from '../animation/timeline';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Plus,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { EXTERNAL_ASSET_REGISTRY } from '../animation/assetPipeline';
+import { CANONICAL_AUDIO_CUES } from '../animation/audioPlan';
+import { CAMERA_TRACKS } from '../animation/cameraChoreography';
+import {
+  CHARACTER_BIBLE,
+  ENVIRONMENT_BIBLE,
+  PROP_BIBLE,
+  runContinuityAudit,
+} from '../animation/continuity';
+import type { ExportResultMeta } from '../animation/exportSpec';
+import { SHOT_POST_PRESETS } from '../animation/postprocessingPipeline';
+import {
+  ASSET_MANIFEST,
+  FACT_MAP,
+  buildAssetManifestJson,
+  formatFactMapMarkdown,
+  validateProvenanceCompleteness,
+} from '../animation/provenance';
+import {
+  buildUnifiedQcChecklist,
+  runPreflightQcAudit,
+  type PreflightQcSummary,
+} from '../animation/qcChecks';
+import {
+  ART_DIRECTION_PROFILES,
+  SHOT_DESIGN_PLAN,
+  auditShotVariety,
+  formatDesignDecisionsMarkdown,
+  type ArtDirectionProfileId,
+} from '../animation/shotDesign';
+import {
+  DURATION_SEC,
+  FPS,
+  SCENES,
+  SUBTITLE_CUES,
+  TOTAL_FRAMES,
+  formatTimecode,
+  generateTimelineMarkdown,
+  type SceneId,
+} from '../animation/timeline';
 
 interface BibleDrawerProps {
   open: boolean;
   activeSceneId: SceneId;
+  lastExportResult?: ExportResultMeta | null;
+  preflightQc?: PreflightQcSummary | null;
+  previewRendererInfo?: { mode: 'hardware_webgl' | 'software_gl'; gpu: string } | null;
   onClose: () => void;
   onJumpToScene: (frame: number) => void;
 }
 
-type TabKey = 'scenes' | 'characters' | 'environments' | 'props';
+type TabKey = 'scenes' | 'continuity' | 'shotplan' | 'provenance' | 'qc';
+
+interface DefectItem {
+  id: string;
+  severity: 'High' | 'Medium' | 'Low';
+  timestamp: string;
+  note: string;
+  owner: string;
+  status: 'Open' | 'Fixed' | 'Re-checked';
+}
+
+const VISUAL_QC_CHECKLIST = [
+  'Staging & 3-plane depth (foreground / midground / background)',
+  '2D character identity & #351f22 ink outline consistency (CHAR-01)',
+  '3D world geometry & contact shadow grounding',
+  'Lighting temperature & atmospheric perspective separation',
+  'Shot scale / camera movement variety across cuts',
+  'Prop continuity (PROP-01 basket in Scenes 01, 03, 09)',
+  'Caption & label legibility in lower safe area at 9:16 phone size',
+  'Physical causality (SO2 vs ash separation, partial sunlight scattering)',
+];
+
+function downloadTextFile(filename: string, content: string, mime = 'text/plain') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 export function BibleDrawer({
   open,
   activeSceneId,
+  lastExportResult,
+  preflightQc,
+  previewRendererInfo,
   onClose,
   onJumpToScene,
 }: BibleDrawerProps) {
   const [tab, setTab] = useState<TabKey>('scenes');
+  const [profileOverrides, setProfileOverrides] = useState<
+    Partial<Record<SceneId, ArtDirectionProfileId>>
+  >({});
+  const [checkedVisualItems, setCheckedVisualItems] = useState<Record<number, boolean>>({});
+  const [defects, setDefects] = useState<DefectItem[]>([]);
+  const [newDefectNote, setNewDefectNote] = useState('');
+  const [newDefectTs, setNewDefectTs] = useState('00:00.00');
+  const [newDefectSeverity, setNewDefectSeverity] = useState<'High' | 'Medium' | 'Low'>('Medium');
+
+  const continuityAudit = useMemo(() => runContinuityAudit(SCENES), []);
+  const provenanceAudit = useMemo(() => validateProvenanceCompleteness(), []);
+  const shotAudit = useMemo(() => auditShotVariety(SHOT_DESIGN_PLAN), []);
+  const resolvedPreflight = useMemo(
+    () => preflightQc ?? runPreflightQcAudit(null),
+    [preflightQc],
+  );
+  const unifiedQcRows = useMemo(
+    () =>
+      buildUnifiedQcChecklist({
+        preflight: resolvedPreflight,
+        exportResult: lastExportResult,
+      }),
+    [resolvedPreflight, lastExportResult],
+  );
 
   if (!open) return null;
 
   const char01 = CHARACTER_BIBLE['CHAR-01'];
 
+  const handleAddDefect = () => {
+    if (!newDefectNote.trim()) return;
+    setDefects((prev) => [
+      {
+        id: `DEF-${String(prev.length + 1).padStart(2, '0')}`,
+        severity: newDefectSeverity,
+        timestamp: newDefectTs || '00:00.00',
+        note: newDefectNote.trim(),
+        owner: 'Agent/Director',
+        status: 'Open',
+      },
+      ...prev,
+    ]);
+    setNewDefectNote('');
+  };
+
   return (
     <aside
-      aria-label="Production Bible and Timing Sheet"
-      className="fixed top-14 right-4 bottom-24 z-30 w-[min(440px,92vw)] rounded-xl border border-[#2B313D] bg-[#131720] text-[#F1ECE2] shadow-2xl flex flex-col overflow-hidden"
+      aria-label="Production Bible, Shot Plan, Provenance and QC Workspace"
+      className="fixed top-14 right-4 bottom-24 z-30 w-[min(560px,94vw)] rounded-xl border border-[#2B313D] bg-[#131720] text-[#F1ECE2] shadow-2xl flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#252B36]">
         <div>
           <h2 className="font-display text-base font-semibold tracking-tight text-[#FAF4EC]">
-            Production Bible &amp; Shot Sheet
+            Production Bible, Provenance &amp; QC
           </h2>
           <p className="text-xs text-[#9AA3B2]">
-            1080×1920 · 30 FPS · 73.09s Audio Master Clock
+            1080×1920 · {FPS} FPS · {DURATION_SEC.toFixed(2)}s Audio Master ·{' '}
+            {continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'}
           </p>
         </div>
         <button
@@ -49,20 +174,21 @@ export function BibleDrawer({
       </div>
 
       {/* Segmented Tabs */}
-      <div className="flex items-center gap-1 p-2 border-b border-[#252B36] bg-[#0F131A]">
+      <div className="flex items-center gap-1 p-2 border-b border-[#252B36] bg-[#0F131A] overflow-x-auto">
         {(
           [
             ['scenes', 'Scenes (11)'],
-            ['characters', 'Character'],
-            ['environments', 'Worlds (5)'],
-            ['props', 'Props (4)'],
+            ['continuity', 'Continuity'],
+            ['shotplan', 'Shot Plan'],
+            ['provenance', 'Fact & Assets'],
+            ['qc', 'QC & Audit'],
           ] as const
         ).map(([key, label]) => (
           <button
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               tab === key
                 ? 'bg-[#262E3D] text-[#FAF4EC]'
                 : 'text-[#8F98A8] hover:text-[#E2DDD3]'
@@ -75,112 +201,660 @@ export function BibleDrawer({
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
-        {tab === 'scenes' &&
-          SCENES.map((sc) => {
-            const isActive = sc.id === activeSceneId;
-            return (
+        {/* TAB 1: SCENES */}
+        {tab === 'scenes' && (
+          <>
+            <div className="flex items-center justify-between text-xs text-[#9AA3B2] pb-1">
+              <span>Canonical timeline ({TOTAL_FRAMES} frames)</span>
               <button
-                key={sc.id}
                 type="button"
-                onClick={() => onJumpToScene(sc.startFrame)}
-                className={`w-full text-left p-3 rounded-lg border transition-colors ${
-                  isActive
-                    ? 'border-[#D97736] bg-[#1C212C]'
-                    : 'border-[#252B36] bg-[#161B24] hover:border-[#3A4354]'
-                }`}
+                onClick={() =>
+                  downloadTextFile('timeline.md', generateTimelineMarkdown(), 'text/markdown')
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2A3242] bg-[#181D27] hover:text-white"
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-semibold text-[#FAF4EC]">
-                    {sc.id}. {sc.title}
-                  </span>
-                  <span className="font-mono-tabular text-xs text-[#D9A760] shrink-0">
-                    {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#B6BDC9] leading-relaxed">
-                  {sc.narrationSummary}
-                </p>
-                <div className="mt-2 flex items-center gap-2 text-[11px] text-[#8A93A3] font-mono-tabular">
-                  <span>{sc.envId}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Frames {sc.startFrame}–{sc.endFrame}
-                  </span>
-                </div>
+                <Download className="w-3 h-3" />
+                <span>timeline.md</span>
               </button>
-            );
-          })}
-
-        {tab === 'characters' && (
-          <div className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-3">
-            <div className="flex items-baseline justify-between">
-              <h3 className="font-semibold text-[#FAF4EC]">
-                {char01.id} — {char01.name}
-              </h3>
-              <span className="font-mono-tabular text-xs text-[#9AA3B2]">
-                Lip Sync: {char01.lipSyncMode}
-              </span>
             </div>
-            <p className="text-xs text-[#B6BDC9] leading-relaxed">{char01.notes}</p>
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              {Object.entries(char01.palette).map(([key, hex]) => (
-                <div key={key} className="flex items-center gap-2 text-xs text-[#C8CFD9]">
-                  <span
-                    className="w-4 h-4 rounded border border-white/20 shrink-0"
-                    style={{ backgroundColor: hex }}
-                  />
-                  <span className="capitalize">{key}</span>
-                  <span className="font-mono-tabular text-[11px] text-[#8A93A3] ml-auto">
-                    {hex}
-                  </span>
+            {SCENES.map((sc) => {
+              const isActive = sc.id === activeSceneId;
+              const cues = CANONICAL_AUDIO_CUES.filter((c) => c.sceneIds.includes(sc.id));
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onJumpToScene(sc.startFrame)}
+                  className={`w-full text-left p-3 rounded-lg border transition-colors ${
+                    isActive
+                      ? 'border-[#D97736] bg-[#1C212C]'
+                      : 'border-[#252B36] bg-[#161B24] hover:border-[#3A4354]'
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-semibold text-[#FAF4EC]">
+                      {sc.id}. {sc.title}
+                    </span>
+                    <span className="font-mono-tabular text-xs text-[#D9A760] shrink-0">
+                      {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#B6BDC9] leading-relaxed">
+                    {sc.narrationSummary}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#8A93A3] font-mono-tabular">
+                    <span>{sc.envId}</span>
+                    <span>·</span>
+                    <span>
+                      F{sc.startFrame}–{sc.endFrame}
+                    </span>
+                    <span>·</span>
+                    <span>
+                      Audio: {Array.from(new Set(cues.map((c) => c.trackType))).join(', ')}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </>
+        )}
+
+        {/* TAB 2: EXECUTABLE CONTINUITY */}
+        {tab === 'continuity' && (
+          <div className="space-y-3">
+            <div
+              className={`p-3 rounded-lg border text-xs ${
+                continuityAudit.ok
+                  ? 'border-[#2B593C] bg-[#14251B] text-[#9EE3B0]'
+                  : 'border-[#6A2E32] bg-[#291518] text-[#F5B4AE]'
+              }`}
+            >
+              <div className="font-semibold flex items-center gap-1.5">
+                {continuityAudit.ok ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4" />
+                )}
+                <span>
+                  Executable Continuity Audit: {continuityAudit.checks.filter((c) => c.passed).length}
+                  /{continuityAudit.checks.length} checks passing
+                </span>
+              </div>
+              {continuityAudit.errors.map((err) => (
+                <div key={err} className="mt-1">
+                  {err}
                 </div>
               ))}
             </div>
-            <p className="text-xs text-[#8A93A3] pt-1">
-              Appears in Scenes: {char01.appearingScenes.join(', ')}
-            </p>
+
+            <div className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2.5">
+              <div className="flex items-baseline justify-between">
+                <h3 className="font-semibold text-[#FAF4EC]">
+                  {char01.id} — {char01.name}
+                </h3>
+                <span className="font-mono-tabular text-xs text-[#9AA3B2]">
+                  Lip Sync: {char01.lipSyncMode}
+                </span>
+              </div>
+              <p className="text-xs text-[#B6BDC9]">{char01.notes}</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {Object.entries(char01.palette).map(([key, hex]) => (
+                  <div key={key} className="flex items-center gap-2 text-xs text-[#C8CFD9]">
+                    <span
+                      className="w-3.5 h-3.5 rounded border border-white/20 shrink-0"
+                      style={{ backgroundColor: hex }}
+                    />
+                    <span className="capitalize">{key}</span>
+                    <span className="font-mono-tabular text-[10px] text-[#8A93A3] ml-auto">
+                      {hex}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {PROP_BIBLE.map((prop) => {
+              const propChecks = continuityAudit.checks.filter((c) => c.targetId === prop.id);
+              return (
+                <div
+                  key={prop.id}
+                  className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1.5"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="font-semibold text-[#FAF4EC] text-xs">
+                      {prop.id} — {prop.name}
+                    </h3>
+                    <span className="font-mono-tabular text-[11px] text-[#9EE3B0]">
+                      {propChecks.filter((c) => c.passed).length}/{propChecks.length} verified
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#9AA3B2]">{prop.implementationPath}</p>
+                  <div className="space-y-1 pt-1">
+                    {prop.sceneStates.map((st) => (
+                      <div
+                        key={st.sceneId}
+                        className="text-[11px] font-mono-tabular text-[#C5CCD6] flex justify-between gap-2"
+                      >
+                        <span>Scene {st.sceneId}:</span>
+                        <span className="text-[#E9BE72] truncate">{st.expectedState}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+
+            {ENVIRONMENT_BIBLE.map((env) => (
+              <div
+                key={env.id}
+                className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1"
+              >
+                <div className="flex items-baseline justify-between">
+                  <h3 className="font-semibold text-[#FAF4EC] text-xs">
+                    {env.id} — {env.name}
+                  </h3>
+                  <span className="text-[11px] text-[#D9A760]">{env.era}</span>
+                </div>
+                <p className="text-[11px] text-[#9AA3B2]">{env.implementationPath}</p>
+              </div>
+            ))}
           </div>
         )}
 
-        {tab === 'environments' &&
-          ENVIRONMENT_BIBLE.map((env) => (
-            <div
-              key={env.id}
-              className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-semibold text-[#FAF4EC]">
-                  {env.id} — {env.name}
-                </h3>
-                <span className="text-xs text-[#D9A760] shrink-0">{env.era}</span>
+        {/* TAB 3: SHOT DESIGN & ART DIRECTION */}
+        {tab === 'shotplan' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div
+                className={`text-xs font-medium ${
+                  shotAudit.ok ? 'text-[#9EE3B0]' : 'text-[#F2D399]'
+                }`}
+              >
+                {shotAudit.ok
+                  ? 'Camera variety & 3-plane layer depth check passed'
+                  : `${shotAudit.consecutiveFramingWarnings.length} framing warning(s)`}
               </div>
-              <p className="text-xs text-[#B6BDC9] leading-relaxed">{env.continuityNotes}</p>
-              <ul className="text-xs text-[#8E98A8] space-y-0.5 list-disc list-inside">
-                {env.landmarks.map((lm) => (
-                  <li key={lm}>{lm}</li>
-                ))}
-              </ul>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    'design_decisions.md',
+                    formatDesignDecisionsMarkdown(),
+                    'text/markdown',
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2A3242] bg-[#181D27] text-xs hover:text-white"
+              >
+                <Download className="w-3 h-3" />
+                <span>design_decisions.md</span>
+              </button>
             </div>
-          ))}
 
-        {tab === 'props' &&
-          PROP_BIBLE.map((prop) => (
-            <div
-              key={prop.id}
-              className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1.5"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-semibold text-[#FAF4EC]">
-                  {prop.id} — {prop.name}
-                </h3>
-                <span className="font-mono-tabular text-[11px] text-[#8A93A3]">
-                  Scenes {prop.appearingScenes.join(', ')}
+            {SHOT_DESIGN_PLAN.map((shot) => {
+              const activeProfId = profileOverrides[shot.sceneId] ?? shot.profileId;
+              const prof = ART_DIRECTION_PROFILES[activeProfId];
+              const camTrack = CAMERA_TRACKS[shot.sceneId];
+              const postPreset = SHOT_POST_PRESETS[shot.sceneId];
+              const firstKf = camTrack.keyframes[0];
+              return (
+                <div
+                  key={shot.sceneId}
+                  className={`p-3 rounded-lg border space-y-2 ${
+                    shot.sceneId === activeSceneId
+                      ? 'border-[#D97736] bg-[#1C212C]'
+                      : 'border-[#252B36] bg-[#161B24]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sc = SCENES.find((s) => s.id === shot.sceneId);
+                        if (sc) onJumpToScene(sc.startFrame);
+                      }}
+                      className="text-xs font-semibold text-[#FAF4EC] hover:text-[#E9BE72] text-left"
+                    >
+                      Scene {shot.sceneId} · {shot.shotScale} ({shot.movementType})
+                    </button>
+                    <select
+                      aria-label={`Profile for Scene ${shot.sceneId}`}
+                      value={activeProfId}
+                      onChange={(e) =>
+                        setProfileOverrides((prev) => ({
+                          ...prev,
+                          [shot.sceneId]: e.target.value as ArtDirectionProfileId,
+                        }))
+                      }
+                      className="rounded border border-[#2D3545] bg-[#11151E] px-2 py-0.5 text-[11px] text-[#E9BE72]"
+                    >
+                      {Object.values(ART_DIRECTION_PROFILES).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-[11px] text-[#C8CFD9]">{shot.shotPurpose}</p>
+                  <div className="rounded border border-[#222938] bg-[#121620] px-2.5 py-1.5 text-[10px] space-y-0.5 text-[#A7B0BF]">
+                    <div className="font-mono-tabular text-[#E9BE72]">
+                      Rig: {camTrack.mode} ({camTrack.easing}) · {camTrack.keyframes.length} kf ·
+                      FOV {firstKf?.fovDeg ?? 52}° · Bokeh {firstKf?.bokehScale ?? 0}
+                    </div>
+                    <div>Camera intent: {camTrack.narrativePurpose}</div>
+                    <div className="text-[#9AA3B2]">Post-FX: {postPreset.justification}</div>
+                  </div>
+                  <div className="text-[11px] text-[#8F99A8] space-y-0.5">
+                    <div>
+                      <span className="text-[#9EE3B0]">FG:</span> {shot.layers.foreground}
+                    </div>
+                    <div>
+                      <span className="text-[#E9BE72]">MG:</span> {shot.layers.midground}
+                    </div>
+                    <div>
+                      <span className="text-[#93C5FD]">BG:</span> {shot.layers.background}
+                    </div>
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-[#7F8999] flex justify-between gap-2">
+                    <span>{prof.lightingContrast}</span>
+                    <span>{shot.provenance}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* TAB 4: FACT MAP & ASSET PROVENANCE */}
+        {tab === 'provenance' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-medium ${
+                  provenanceAudit.ok ? 'text-[#9EE3B0]' : 'text-[#F5B4AE]'
+                }`}
+              >
+                {provenanceAudit.ok
+                  ? `All ${SUBTITLE_CUES.length} cues & ${SCENES.length} scenes linked to evidence`
+                  : `Uncovered cues: ${provenanceAudit.uncoveredSubtitleCues.join(', ')}`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile('fact_map.md', formatFactMapMarkdown(), 'text/markdown')
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-xs"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>fact_map.md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile(
+                      'asset_manifest.json',
+                      buildAssetManifestJson(),
+                      'application/json',
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-xs"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>asset_manifest.json</span>
+                </button>
+              </div>
+            </div>
+
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9AA3B2] pt-1">
+              Fact Map ({FACT_MAP.length} claims)
+            </h3>
+            {FACT_MAP.map((claim) => (
+              <div
+                key={claim.id}
+                className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-xs font-semibold text-[#E9BE72]">
+                    {claim.id} · Scenes {claim.sceneIds.join(', ')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[#232A38] text-[10px] font-mono-tabular text-[#9EE3B0]">
+                    {claim.status}
+                  </span>
+                </div>
+                <p className="text-xs text-[#E4DFD5]">{claim.statement}</p>
+                {claim.sourceUrl && (
+                  <a
+                    href={claim.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#7CC4FA] hover:underline"
+                  >
+                    <span>{claim.sourceTitle}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                {claim.uncertaintyNote && (
+                  <p className="text-[11px] text-[#B7A683]">{claim.uncertaintyNote}</p>
+                )}
+              </div>
+            ))}
+
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9AA3B2] pt-2">
+              Asset Provenance Manifest ({ASSET_MANIFEST.length} assets)
+            </h3>
+            {ASSET_MANIFEST.map((asset) => (
+              <div
+                key={asset.assetId}
+                className="p-2.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#FAF4EC]">
+                    {asset.assetId} · {asset.name}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[#232A38] text-[#D9A760]">
+                    {asset.origin}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#9AA3B2] font-mono-tabular truncate">
+                  {asset.sourceUrlOrHelper}
+                </div>
+                <div className="text-[11px] text-[#848E9E]">{asset.creatorOrLicense}</div>
+              </div>
+            ))}
+
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9AA3B2] pt-2">
+              3D Asset &amp; PBR Pipeline ({EXTERNAL_ASSET_REGISTRY.length} slots)
+            </h3>
+            {EXTERNAL_ASSET_REGISTRY.map((rec) => (
+              <div
+                key={rec.assetId}
+                className="p-2.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#FAF4EC]">
+                    {rec.assetId} · {rec.name}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[#232A38] text-[#9EE3B0]">
+                    {rec.license} · {rec.format}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#9AA3B2]">
+                  {rec.provider} — {rec.creator}
+                </div>
+                <div className="text-[11px] text-[#848E9E]">{rec.notes}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* TAB 5: QC & AUDIT WORKSPACE */}
+        {tab === 'qc' && (
+          <div className="space-y-4">
+            {/* Renderer & Audio Parity Status */}
+            <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1.5 text-xs">
+              <div className="font-semibold text-[#FAF4EC] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#D97736]" />
+                <span>Studio Render &amp; Audio Parity Status</span>
+              </div>
+              <div className="text-[11px] text-[#B6BDC9]">
+                Preview Renderer:{' '}
+                <span className="font-mono-tabular text-[#E9BE72]">
+                  {previewRendererInfo?.mode ?? 'probing'} ({previewRendererInfo?.gpu ?? '—'})
                 </span>
               </div>
-              <p className="text-xs text-[#9AA3B2]">{prop.material}</p>
-              <p className="text-xs text-[#C2C8D2] leading-relaxed">{prop.stateProgression}</p>
+              <div className="text-[11px] text-[#B6BDC9]">
+                Audio Cue Manifest:{' '}
+                <span className="font-mono-tabular">
+                  {CANONICAL_AUDIO_CUES.length} cues across NARRATION, MUSIC, AMBIENCE, FOLEY, SFX
+                </span>
+              </div>
+              <p className="text-[11px] text-[#8E98A8]">
+                Note: Automated FFprobe/signal checks do not replace human/agent visual inspection
+                of the exported contact sheet and playback audio mix.
+              </p>
             </div>
-          ))}
+
+            {/* 8-Point Automated Studio QC Matrix */}
+            <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2">
+              <div className="text-xs font-semibold text-[#FAF4EC]">
+                8-Point Automated Quality Control Matrix
+              </div>
+              <div className="space-y-1.5">
+                {unifiedQcRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="flex items-start justify-between gap-2 rounded border border-[#222938] bg-[#11151E] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#E4DFD5]">{row.label}</div>
+                      <div className="text-[10px] font-mono-tabular text-[#8C96A6] truncate">
+                        {row.detail}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold shrink-0 ${
+                        row.status === 'PASS'
+                          ? 'bg-[#173322] text-[#9EE3B0]'
+                          : row.status === 'FAIL'
+                            ? 'bg-[#3B191C] text-[#F5B4AE]'
+                            : 'bg-[#252B37] text-[#C8CFD9]'
+                      }`}
+                    >
+                      {row.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Audio Cue Lanes Visualization */}
+            <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2">
+              <div className="text-xs font-semibold text-[#FAF4EC]">
+                Canonical Audio Cue Lanes (00:00 – {formatTimecode(DURATION_SEC)})
+              </div>
+              {(['NARRATION', 'MUSIC', 'AMBIENCE', 'FOLEY', 'SFX'] as const).map((track) => {
+                const trackCues = CANONICAL_AUDIO_CUES.filter((c) => c.trackType === track);
+                return (
+                  <div key={track} className="space-y-0.5">
+                    <div className="flex justify-between text-[10px] font-mono-tabular text-[#9AA3B2]">
+                      <span>{track}</span>
+                      <span>{trackCues.length} cue(s)</span>
+                    </div>
+                    <div className="relative h-3 rounded bg-[#0E121A] border border-[#222938] overflow-hidden">
+                      {trackCues.map((c) => {
+                        const left = (c.startSec / DURATION_SEC) * 100;
+                        const width = Math.max(1.5, ((c.endSec - c.startSec) / DURATION_SEC) * 100);
+                        return (
+                          <div
+                            key={c.id}
+                            title={`${c.id}: ${c.label} (${c.startSec.toFixed(2)}s–${c.endSec.toFixed(2)}s)`}
+                            style={{ left: `${left}%`, width: `${width}%` }}
+                            className={`absolute top-0 bottom-0 rounded-sm ${
+                              track === 'NARRATION'
+                                ? 'bg-[#D97736]'
+                                : track === 'MUSIC'
+                                  ? 'bg-[#6366F1]'
+                                  : track === 'AMBIENCE'
+                                    ? 'bg-[#38BDF8]'
+                                    : track === 'FOLEY'
+                                      ? 'bg-[#34D399]'
+                                      : 'bg-[#FBBF24]'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Latest Exported MP4 QC Report + Contact Sheet */}
+            {lastExportResult ? (
+              <div className="p-3 rounded-lg border border-[#2B593C] bg-[#131F19] space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#9EE3B0]">
+                    Verified Export QC: {lastExportResult.filename}
+                  </span>
+                  {lastExportResult.diagnosticsUrl && (
+                    <a
+                      href={lastExportResult.diagnosticsUrl}
+                      download={`taleorbit_diagnostics_${lastExportResult.sessionId}.json`}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2E4D3B] bg-[#182A20] text-[11px] text-[#C8F3D4]"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Diagnostics Bundle</span>
+                    </a>
+                  )}
+                </div>
+                {lastExportResult.qcSummary && (
+                  <div className="grid grid-cols-2 gap-1.5 font-mono-tabular text-[11px] text-[#C8D8CE]">
+                    <div>
+                      Video: {lastExportResult.qcSummary.videoCodec} ({lastExportResult.width}×
+                      {lastExportResult.height})
+                    </div>
+                    <div>
+                      Audio: {lastExportResult.qcSummary.audioCodec} @{' '}
+                      {lastExportResult.qcSummary.audioSampleRate}Hz
+                    </div>
+                    <div>
+                      Black/Freeze: {lastExportResult.qcSummary.blackIntervals}/
+                      {lastExportResult.qcSummary.freezeIntervals}
+                    </div>
+                    <div>
+                      Mean/Peak: {lastExportResult.qcSummary.meanVolumeDb} /{' '}
+                      {lastExportResult.qcSummary.maxVolumeDb} dB
+                    </div>
+                  </div>
+                )}
+                {lastExportResult.contactSheetUrl && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[#A8C8B4]">
+                      Contact Sheet (extracted from final MP4):
+                    </div>
+                    <img
+                      src={lastExportResult.contactSheetUrl}
+                      alt="Final MP4 Contact Sheet"
+                      className="w-full rounded border border-[#2D3C34]"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] text-xs text-[#9AA3B2]">
+                Run a short clip or full export via <strong className="text-[#FAF4EC]">Export MP4</strong>{' '}
+                to populate final-MP4 FFprobe metrics, audio mix report, and contact sheet.
+              </div>
+            )}
+
+            {/* Visual Inspection Checklist */}
+            <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2">
+              <div className="text-xs font-semibold text-[#FAF4EC]">
+                Human / Agent Visual QC Checklist
+              </div>
+              <div className="space-y-1.5">
+                {VISUAL_QC_CHECKLIST.map((item, idx) => (
+                  <label
+                    key={item}
+                    className="flex items-start gap-2 text-xs text-[#C8CFD9] cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(checkedVisualItems[idx])}
+                      onChange={(e) =>
+                        setCheckedVisualItems((prev) => ({
+                          ...prev,
+                          [idx]: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 accent-[#D97736]"
+                    />
+                    <span>{item}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Defect Logger */}
+            <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2">
+              <div className="text-xs font-semibold text-[#FAF4EC]">QC Defect Log</div>
+              <div className="flex gap-1.5">
+                <select
+                  aria-label="Defect Severity"
+                  value={newDefectSeverity}
+                  onChange={(e) =>
+                    setNewDefectSeverity(e.target.value as 'High' | 'Medium' | 'Low')
+                  }
+                  className="rounded border border-[#2C3444] bg-[#11151E] px-2 py-1 text-xs"
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+                <input
+                  type="text"
+                  aria-label="Defect Timestamp"
+                  value={newDefectTs}
+                  onChange={(e) => setNewDefectTs(e.target.value)}
+                  placeholder="00:00.00"
+                  className="w-20 rounded border border-[#2C3444] bg-[#11151E] px-2 py-1 text-xs font-mono-tabular"
+                />
+                <input
+                  type="text"
+                  aria-label="Defect Description"
+                  value={newDefectNote}
+                  onChange={(e) => setNewDefectNote(e.target.value)}
+                  placeholder="Describe defect..."
+                  className="flex-1 rounded border border-[#2C3444] bg-[#11151E] px-2 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDefect}
+                  aria-label="Add Defect"
+                  className="px-2.5 py-1 rounded bg-[#D97736] text-[#111318] text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {defects.map((d) => (
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-2 text-xs p-2 rounded bg-[#11151E] border border-[#232A38]"
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono-tabular text-[#E9BE72]">
+                      [{d.severity} @ {d.timestamp}]
+                    </span>{' '}
+                    <span className="text-[#D8D3C8]">{d.note}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDefects((prev) =>
+                        prev.map((x) =>
+                          x.id === d.id
+                            ? {
+                                ...x,
+                                status:
+                                  x.status === 'Open'
+                                    ? 'Fixed'
+                                    : x.status === 'Fixed'
+                                      ? 'Re-checked'
+                                      : 'Open',
+                              }
+                            : x,
+                        ),
+                      )
+                    }
+                    className="px-2 py-0.5 rounded bg-[#232A38] text-[10px] font-mono-tabular shrink-0"
+                  >
+                    {d.status}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </aside>
   );
