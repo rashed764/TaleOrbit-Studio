@@ -52,7 +52,7 @@ test('buildExportFilename and format helpers produce clean deterministic values'
       includeLabels: true,
       includeAudio: true,
     }),
-    'taleorbit_the_summer_that_never_came_1080x1920.mp4',
+    'The_Summer_That_Never_Came_TALEORBIT_v2.mp4',
   );
   assert.equal(
     buildExportFilename({
@@ -63,7 +63,7 @@ test('buildExportFilename and format helpers produce clean deterministic values'
       includeLabels: false,
       includeAudio: true,
     }),
-    'taleorbit_scene_04_720x1280.mp4',
+    'taleorbit_scene_04_720x1280_v2.mp4',
   );
 
   assert.equal(formatBytes(512), '512 B');

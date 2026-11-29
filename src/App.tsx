@@ -1,5 +1,10 @@
 import { BookOpen, Film } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ACTIVE_PROJECT_ID,
+  clearCachedProjectPreviewData,
+  getActiveProjectDescriptor,
+} from './animation/activeProject';
 import type { ExportConfig, ExportResultMeta } from './animation/exportSpec';
 import { runPreflightQcAudit, type PreflightQcSummary } from './animation/qcChecks';
 import { SCENES, TOTAL_FRAMES, evaluateTimeline } from './animation/timeline';
@@ -8,7 +13,8 @@ import { BottomTransportDock } from './components/BottomTransportDock';
 import { CinemaStage, type CinemaStageHandle, type ExportProgress } from './components/CinemaStage';
 import { ExportMp4Modal } from './components/ExportMp4Modal';
 
-function getInitialFrameFromUrl(): number {
+function getInitialFrameFromUrl(isEmpty: boolean): number {
+  if (isEmpty) return 0;
   const params = new URLSearchParams(window.location.search);
   const sceneParam = params.get('scene');
   if (sceneParam) {
@@ -31,13 +37,14 @@ function getInitialFxPreference(): { initial: boolean; explicit: boolean } {
 }
 
 export default function App() {
+  const activeProject = useMemo(() => getActiveProjectDescriptor(ACTIVE_PROJECT_ID), []);
   const stageRef = useRef<CinemaStageHandle | null>(null);
-  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl());
+  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl(activeProject.isEmpty));
   const [playing, setPlaying] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [bibleOpen, setBibleOpen] = useState(false);
-  const [showSubtitles, setShowSubtitles] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);
+  const [showSubtitles, setShowSubtitles] = useState(!activeProject.isEmpty);
+  const [showLabels, setShowLabels] = useState(!activeProject.isEmpty);
   const initialFx = useMemo(() => getInitialFxPreference(), []);
   const fxUserLockedRef = useRef(initialFx.explicit);
   const [enablePostprocessing, setEnablePostprocessing] = useState(initialFx.initial);
@@ -61,7 +68,7 @@ export default function App() {
     status: '',
     phase: 'preparing',
     renderedFrames: 0,
-    totalFrames: TOTAL_FRAMES,
+    totalFrames: activeProject.totalFrames,
     fps: 0,
     etaSec: 0,
   });
@@ -72,6 +79,12 @@ export default function App() {
     mode: 'hardware_webgl' | 'software_gl';
     gpu: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (activeProject.isEmpty) {
+      clearCachedProjectPreviewData();
+    }
+  }, [activeProject.isEmpty]);
 
   const evalNow = useMemo(() => evaluateTimeline(frame), [frame]);
 
@@ -169,6 +182,27 @@ export default function App() {
     setExportError(null);
   }, [exportResult]);
 
+  const handleClearCurrentVideo = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    stageRef.current?.clearRenderSessionMedia();
+    if (exportResult?.sessionId) {
+      void fetch(`/api/export/${exportResult.sessionId}`, { method: 'DELETE' }).catch(() => {});
+    }
+    setExportRendering(false);
+    setExportResult(null);
+    setExportError(null);
+    setExportProgress({
+      pct: 0,
+      status: '',
+      phase: 'preparing',
+      renderedFrames: 0,
+      totalFrames: activeProject.totalFrames,
+      fps: 0,
+      etaSec: 0,
+    });
+  }, [exportResult, activeProject.totalFrames]);
+
   // Keyboard shortcuts: Space = Play/Pause, H = Hide/Show dock, ArrowLeft/Right = Step frame
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -203,7 +237,8 @@ export default function App() {
     <div
       className="h-screen w-screen overflow-hidden bg-[#0C0F14] text-[#F1ECE2] flex flex-col"
       data-state={playing ? 'playing' : 'paused'}
-      data-scene={evalNow.scene.id}
+      data-project={activeProject.id}
+      data-scene={activeProject.isEmpty ? 'none' : evalNow.scene.id}
     >
       {/* Top Bar Contract: 3 zones — Wordmark | Concise Nav Links | 1 Primary CTA */}
       <header className="h-14 shrink-0 px-6 border-b border-[#1E2430] bg-[#0E1219] flex items-center justify-between gap-8 z-20">
@@ -218,27 +253,35 @@ export default function App() {
           aria-label="Story Chapters"
           className="hidden md:flex items-center gap-6 text-sm font-medium text-[#A4AEBD]"
         >
-          <button
-            type="button"
-            onClick={() => handleSeekFrame(SCENES[0].startFrame)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            New England
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSeekFrame(SCENES[4].startFrame)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Mount Tambora
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSeekFrame(SCENES[6].startFrame)}
-            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Aerosols
-          </button>
+          {activeProject.isEmpty ? (
+            <span className="text-xs font-mono-tabular text-[#8C96A6]">
+              Empty Project Shell · 0 active scenes
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(SCENES[0].startFrame)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                New England
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(SCENES[4].startFrame)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Mount Tambora
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(SCENES[6].startFrame)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Aerosols
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setBibleOpen((prev) => !prev)}
@@ -276,6 +319,7 @@ export default function App() {
       <main className="relative flex-1 min-h-0 flex items-center justify-center px-4 pt-3 pb-36">
         <CinemaStage
           ref={stageRef}
+          project={activeProject}
           initialFrame={frame}
           playing={playing}
           showSubtitles={showSubtitles}
@@ -291,6 +335,8 @@ export default function App() {
       {/* Export MP4 Studio Modal */}
       <ExportMp4Modal
         open={exportModalOpen}
+        isEmptyProject={activeProject.isEmpty}
+        defaultEmptyFilename={activeProject.defaultFilename}
         config={exportConfig}
         rendering={exportRendering}
         progress={exportProgress}
@@ -301,6 +347,7 @@ export default function App() {
         onStartRender={handleStartExport}
         onCancelRender={handleCancelExport}
         onResetResult={handleResetExportResult}
+        onClearCurrentVideo={handleClearCurrentVideo}
         onClose={() => {
           if (!exportRendering) setExportModalOpen(false);
         }}
@@ -309,6 +356,7 @@ export default function App() {
       {/* Collapsible Production Bible Drawer */}
       <BibleDrawer
         open={bibleOpen}
+        isEmptyProject={activeProject.isEmpty}
         activeSceneId={evalNow.scene.id}
         lastExportResult={exportResult}
         preflightQc={preflightQc}
@@ -321,6 +369,7 @@ export default function App() {
 
       {/* Unified Collapsible Bottom Transport Dock */}
       <BottomTransportDock
+        project={activeProject}
         frame={frame}
         activeSceneId={evalNow.scene.id}
         activeSceneTitle={evalNow.scene.title}

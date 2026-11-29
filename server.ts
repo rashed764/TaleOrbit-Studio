@@ -23,7 +23,7 @@ import {
 import type { PreflightQcSummary } from './src/animation/qcChecks';
 import type { RendererDiagnostics } from './src/animation/qualityProfiles';
 import { formatDesignDecisionsMarkdown } from './src/animation/shotDesign';
-import { DURATION_SEC, FPS, TOTAL_FRAMES, generateTimelineMarkdown } from './src/animation/timeline';
+import { DURATION_SEC, FPS, SCENES, TOTAL_FRAMES, generateTimelineMarkdown } from './src/animation/timeline';
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3000);
@@ -153,9 +153,18 @@ async function runQcProbes(outputMp4: string, frameCount: number, dir: string) {
   const videoStream = ffprobeJson.streams?.find((s) => s.codec_type === 'video');
   const audioStream = ffprobeJson.streams?.find((s) => s.codec_type === 'audio');
 
-  // Generate real contact sheet PNG from final MP4
+  // Generate real contact sheet PNG from final MP4 covering all 11 scenes when full film
   const contactSheetPath = path.join(dir, 'contact_sheet.png');
-  const step = Math.max(1, Math.floor(frameCount / 12));
+  const isFullFilm = frameCount >= TOTAL_FRAMES;
+  const contactSelectExpr = isFullFilm
+    ? [
+        ...SCENES.map((s) => Math.floor((s.startFrame + s.endFrame) / 2)),
+        Math.min(TOTAL_FRAMES - 1, TOTAL_FRAMES - 45),
+      ]
+        .sort((a, b) => a - b)
+        .map((f) => `eq(n\\,${f})`)
+        .join('+')
+    : `not(mod(n\\,${Math.max(1, Math.floor(frameCount / 12))}))`;
   try {
     await execFileAsync(
       'ffmpeg',
@@ -166,7 +175,9 @@ async function runQcProbes(outputMp4: string, frameCount: number, dir: string) {
         '-i',
         outputMp4,
         '-vf',
-        `select='not(mod(n\\,${step}))',scale=270:-1,tile=4x3`,
+        `select='${contactSelectExpr}',scale=270:-1,tile=4x3`,
+        '-fps_mode',
+        'passthrough',
         '-frames:v',
         '1',
         contactSheetPath,
@@ -301,7 +312,7 @@ async function startServer(): Promise<void> {
             fps: Number(req.body?.fps) || FPS,
             crf: 18,
             includeAudio: true,
-            filename: 'taleorbit_the_summer_that_never_came_1080x1920.mp4',
+            filename: 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4',
             createdAt: Date.now(),
           };
       if (req.body?.rendererDiagnostics) {
@@ -530,6 +541,29 @@ async function startServer(): Promise<void> {
         JSON.stringify(renderManifest, null, 2),
       );
 
+      // Persist verified full-film deliverables to ./renders for direct inspection & user delivery
+      if (meta.frameCount === TOTAL_FRAMES) {
+        const rendersDir = path.resolve(process.cwd(), 'renders');
+        fs.mkdirSync(rendersDir, { recursive: true });
+        fs.copyFileSync(outputMp4, path.join(rendersDir, meta.filename));
+        const contactSrc = path.join(dir, 'contact_sheet.png');
+        if (fs.existsSync(contactSrc)) {
+          fs.copyFileSync(contactSrc, path.join(rendersDir, 'contact_sheet.png'));
+        }
+        for (const artifact of [
+          'render_manifest.json',
+          'qc_report.json',
+          'audio_mix_report.json',
+          'timeline.md',
+          'fact_map.md',
+        ]) {
+          const srcArtifact = path.join(dir, artifact);
+          if (fs.existsSync(srcArtifact)) {
+            fs.copyFileSync(srcArtifact, path.join(rendersDir, artifact));
+          }
+        }
+      }
+
       // Clean intermediate JPEG frames & temp wav once MP4 + QC are verified
       removeFrameJpegs(dir);
       if (fs.existsSync(proceduralWavPath)) {
@@ -606,7 +640,7 @@ async function startServer(): Promise<void> {
       }
 
       const metaPath = path.join(dir, 'meta.json');
-      let filename = 'taleorbit_the_summer_that_never_came_1080x1920.mp4';
+      let filename = 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4';
       if (fs.existsSync(metaPath)) {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<SessionMeta>;
         if (meta.filename && SAFE_FILENAME_RE.test(meta.filename)) {

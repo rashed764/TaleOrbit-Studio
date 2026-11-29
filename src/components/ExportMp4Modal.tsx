@@ -7,9 +7,10 @@ import {
   Loader2,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   EXPORT_PRESETS,
   buildExportFilename,
@@ -27,6 +28,8 @@ import type { ExportProgress } from './CinemaStage';
 
 interface ExportMp4ModalProps {
   open: boolean;
+  isEmptyProject?: boolean;
+  defaultEmptyFilename?: string;
   config: ExportConfig;
   rendering: boolean;
   progress: ExportProgress;
@@ -37,11 +40,14 @@ interface ExportMp4ModalProps {
   onStartRender: () => void;
   onCancelRender: () => void;
   onResetResult: () => void;
+  onClearCurrentVideo?: () => void;
   onClose: () => void;
 }
 
 export function ExportMp4Modal({
   open,
+  isEmptyProject = false,
+  defaultEmptyFilename = 'taleorbit_untitled_project.mp4',
   config,
   rendering,
   progress,
@@ -52,16 +58,35 @@ export function ExportMp4Modal({
   onStartRender,
   onCancelRender,
   onResetResult,
+  onClearCurrentVideo,
   onClose,
 }: ExportMp4ModalProps) {
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   if (!open) return null;
 
-  const range = buildExportRange(config.scope, config.sceneId);
+  const range = isEmptyProject
+    ? { startFrame: 0, endFrame: 0, frameCount: 0, startSec: 0, durationSec: 0 }
+    : buildExportRange(config.scope, config.sceneId);
   const preset = EXPORT_PRESETS[config.presetId];
-  const targetFilename = buildExportFilename(config);
+  const targetFilename = isEmptyProject ? defaultEmptyFilename : buildExportFilename(config);
+
+  const handleClearVideo = () => {
+    setDownloadError(null);
+    const vid = videoRef.current;
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute('src');
+      vid.load();
+    }
+    if (onClearCurrentVideo) {
+      onClearCurrentVideo();
+    } else {
+      onResetResult();
+    }
+  };
 
   const setScope = (scope: ExportScope) => onChangeConfig({ ...config, scope });
   const setSceneId = (sceneId: SceneId) => onChangeConfig({ ...config, sceneId });
@@ -237,6 +262,7 @@ export function ExportMp4Modal({
 
               <div className="flex justify-center rounded-xl border border-[#262D3B] bg-[#0B0E14] p-3">
                 <video
+                  ref={videoRef}
                   data-testid="exported-mp4-preview"
                   src={result.previewUrl}
                   controls
@@ -323,7 +349,16 @@ export function ExportMp4Modal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="clear-current-video-btn"
+                    onClick={handleClearVideo}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#5B2A2D] bg-[#281618] hover:bg-[#371D20] text-xs font-semibold text-[#F5B4AE] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear Current Video</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -359,6 +394,16 @@ export function ExportMp4Modal({
             </div>
           ) : (
             <div className="space-y-4" data-testid="export-config-state">
+              {isEmptyProject && (
+                <div
+                  data-testid="export-empty-project-notice"
+                  className="rounded-lg border border-[#2A3242] bg-[#151A24] px-3.5 py-2.5 text-xs text-[#C6CEDB]"
+                >
+                  No previous rendered video is loaded. The Studio is in an empty project shell (0
+                  scenes) — author or load a story project before rendering an MP4.
+                </div>
+              )}
+
               {error && (
                 <div
                   role="alert"
@@ -377,22 +422,22 @@ export function ExportMp4Modal({
               )}
 
               {/* Range Selection */}
-              <fieldset className="space-y-2">
+              <fieldset className="space-y-2" disabled={isEmptyProject}>
                 <legend className="text-xs font-semibold text-[#D8D3C8]">Export Range</legend>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setScope('full')}
                     aria-pressed={config.scope === 'full'}
-                    className={`text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
+                    className={`text-left px-3.5 py-2.5 rounded-xl border transition-colors disabled:opacity-50 ${
                       config.scope === 'full'
                         ? 'border-[#D97736] bg-[#D97736]/12 text-[#FAF4EC]'
                         : 'border-[#252C3A] bg-[#161B25] text-[#A4AEBD] hover:border-[#364053]'
                     }`}
                   >
-                    <div className="text-xs font-semibold">Full Film (01–11)</div>
+                    <div className="text-xs font-semibold">Full Film</div>
                     <div className="text-[11px] text-[#949EAE] font-mono-tabular mt-0.5">
-                      2,193 frames · 73.09s
+                      {isEmptyProject ? '0 frames · 0.00s' : '2,193 frames · 73.09s'}
                     </div>
                   </button>
                   <button
@@ -412,7 +457,7 @@ export function ExportMp4Modal({
                   </button>
                 </div>
 
-                {config.scope === 'scene' && (
+                {config.scope === 'scene' && !isEmptyProject && (
                   <div className="pt-1">
                     <label htmlFor="export-scene-select" className="sr-only">
                       Select Scene to Export
@@ -550,8 +595,9 @@ export function ExportMp4Modal({
                   </button>
                   <button
                     type="button"
+                    disabled={isEmptyProject}
                     onClick={onStartRender}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D97736] hover:bg-[#E28546] text-[#111318] text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D97736] hover:bg-[#E28546] disabled:opacity-45 disabled:pointer-events-none text-[#111318] text-xs font-semibold transition-colors"
                   >
                     <Film className="w-3.5 h-3.5" />
                     <span>Start MP4 Render</span>

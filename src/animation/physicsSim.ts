@@ -5,7 +5,7 @@ export const PHYSICS_TIMESTEP = 1 / 30;
 export const EJECTA_START_FRAME = 844; // Scene 05 eruption onset (~p = 0.18)
 export const EJECTA_END_FRAME = 1013; // Scene 05 end frame (exclusive)
 export const EJECTA_FRAME_COUNT = EJECTA_END_FRAME - EJECTA_START_FRAME; // 169 frames
-export const EJECTA_BODY_COUNT = 12;
+export const EJECTA_BODY_COUNT = 24;
 export const DEFAULT_PHYSICS_SEED = 18150410; // April 10, 1815 Tambora climax
 
 /** Deterministic Mulberry32 PRNG */
@@ -46,12 +46,12 @@ function generateEjectaSpecs(seed: number): EjectaSpec[] {
   const rng = mulberry32(seed);
   const specs: EjectaSpec[] = [];
   for (let i = 0; i < EJECTA_BODY_COUNT; i++) {
-    const angle = (i / EJECTA_BODY_COUNT) * Math.PI * 2 + (rng() - 0.5) * 0.4;
-    const radialOffset = 0.15 + rng() * 0.45;
-    const speedOut = 2.4 + rng() * 3.1;
-    const speedUp = 6.2 + rng() * 5.6;
-    const radius = 0.16 + rng() * 0.15;
-    const spawnDelayFrames = (i % 4) * 14 + Math.floor(rng() * 12);
+    const angle = (i / EJECTA_BODY_COUNT) * Math.PI * 2 + (rng() - 0.5) * 0.45;
+    const radialOffset = 0.12 + rng() * 0.48;
+    const speedOut = 2.1 + rng() * 3.5;
+    const speedUp = 6.0 + rng() * 6.8;
+    const radius = 0.13 + rng() * 0.18;
+    const spawnDelayFrames = (i % 6) * 11 + Math.floor(rng() * 10);
 
     specs.push({
       id: i,
@@ -68,9 +68,9 @@ function generateEjectaSpecs(seed: number): EjectaSpec[] {
         Math.sin(angle) * speedOut,
       ],
       angVel: [
-        (rng() - 0.5) * 8,
-        (rng() - 0.5) * 8,
-        (rng() - 0.5) * 8,
+        (rng() - 0.5) * 9,
+        (rng() - 0.5) * 9,
+        (rng() - 0.5) * 9,
       ],
     });
   }

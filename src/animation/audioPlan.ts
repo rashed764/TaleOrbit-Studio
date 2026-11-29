@@ -4,6 +4,7 @@ export type AudioTrackType = 'NARRATION' | 'MUSIC' | 'AMBIENCE' | 'FOLEY' | 'SFX
 
 export type ProceduralGeneratorId =
   | 'meadow_breeze'
+  | 'seed_rustle'
   | 'cold_wind'
   | 'rain_patter'
   | 'volcanic_rumble'
@@ -129,13 +130,13 @@ export const CANONICAL_AUDIO_CUES: AudioCue[] = [
     startSec: 1.8,
     endSec: 4.8,
     sourceKind: 'PROCEDURAL',
-    generator: 'meadow_breeze',
-    gain: 0.09,
-    fadeInSec: 0.25,
+    generator: 'seed_rustle',
+    gain: 0.14,
+    fadeInSec: 0.2,
     fadeOutSec: 0.4,
-    pan: 0.1,
-    duckUnderNarration: 0.5,
-    notes: 'Subtle planting rustle synchronized to CHAR-01 seed toss.',
+    pan: 0.12,
+    duckUnderNarration: 0.45,
+    notes: 'Dedicated organic seed-scattering & soil-footstep rustle synchronized to CHAR-01 sowing.',
   }),
   makeCue({
     id: 'AMB-02',
@@ -451,6 +452,16 @@ export function renderProceduralMixToPcm(
           sample = lpState * flutter * 1.35;
           break;
         }
+        case 'seed_rustle': {
+          // Crisp dry organic grain/soil swishes synced to sowing hand motion (~1.6 Hz)
+          const hp = noiseSample - lpState;
+          lpState += 0.24 * (noiseSample - lpState);
+          bpState += 0.42 * (hp - bpState);
+          const swish = Math.pow(0.5 + 0.5 * Math.sin(absTime * 2 * Math.PI * 1.55), 2.2);
+          const seedGrain = ((i * 5113) % 433) < 6 ? 0.42 : 0;
+          sample = (bpState * 1.4 + seedGrain * noiseSample) * (0.25 + 0.75 * swish);
+          break;
+        }
         case 'cold_wind': {
           lpState += 0.055 * (noiseSample - lpState);
           const gust = 0.7 + 0.3 * Math.sin(absTime * 0.9 + 0.8);
@@ -462,15 +473,16 @@ export function renderProceduralMixToPcm(
           const hp = noiseSample - lpState;
           lpState += 0.18 * (noiseSample - lpState);
           bpState += 0.35 * (hp - bpState);
-          const dropPulse = ((i * 7919) % 997) < 4 ? 0.35 : 0;
-          sample = bpState * 1.3 + dropPulse * (noiseSample * 0.6);
+          const dropPulse = ((i * 7919) % 997) < 5 ? 0.42 : 0;
+          sample = bpState * 1.35 + dropPulse * (noiseSample * 0.65);
           break;
         }
         case 'volcanic_rumble': {
           lpState += 0.015 * (noiseSample - lpState);
           const sub1 = Math.sin(absTime * 2 * Math.PI * 44);
           const sub2 = Math.sin(absTime * 2 * Math.PI * 66) * 0.55;
-          sample = (sub1 * 0.55 + sub2 * 0.35 + lpState * 1.6) * 0.72;
+          const crackle = ((i * 3571) % 787) < 3 ? 0.32 : 0;
+          sample = (sub1 * 0.55 + sub2 * 0.35 + lpState * 1.7 + crackle * noiseSample) * 0.72;
           break;
         }
         case 'eruption_boom': {
@@ -478,7 +490,7 @@ export function renderProceduralMixToPcm(
           const sweepFreq = 95 * Math.exp(-dt * 1.8) + 34;
           const boomOsc = Math.sin(dt * 2 * Math.PI * sweepFreq);
           lpState += 0.04 * (noiseSample - lpState);
-          sample = (boomOsc * 0.75 + lpState * 1.2) * Math.exp(-dt * 1.15);
+          sample = (boomOsc * 0.75 + lpState * 1.3) * Math.exp(-dt * 1.1);
           break;
         }
         case 'stratospheric_air': {
@@ -508,22 +520,26 @@ export function renderProceduralMixToPcm(
         case 'title_impact': {
           const dt = Math.max(0, absTime - cue.startSec);
           const thud = Math.sin(dt * 2 * Math.PI * 65) * Math.exp(-dt * 2.2);
-          const bell = Math.sin(dt * 2 * Math.PI * 261.63) * 0.25 * Math.exp(-dt * 1.4);
-          sample = thud * 0.7 + bell;
+          const bell = Math.sin(dt * 2 * Math.PI * 261.63) * 0.28 * Math.exp(-dt * 1.4);
+          sample = thud * 0.72 + bell;
           break;
         }
         case 'pad_d_minor': {
           const s1 = Math.sin(absTime * 2 * Math.PI * 146.83); // D3
+          const s1b = Math.sin(absTime * 2 * Math.PI * 147.2) * 0.45; // warm chorus detune
           const s2 = Math.sin(absTime * 2 * Math.PI * 220.0) * 0.65; // A3
-          const s3 = Math.sin(absTime * 2 * Math.PI * 174.61) * 0.28; // F3
-          sample = (s1 + s2 + s3) * 0.26;
+          const s3 = Math.sin(absTime * 2 * Math.PI * 174.61) * 0.32; // F3
+          const s4 = Math.sin(absTime * 2 * Math.PI * 73.42) * 0.35; // D2 sub anchor
+          sample = (s1 + s1b + s2 + s3 + s4) * 0.22;
           break;
         }
         case 'pad_f_major': {
           const s1 = Math.sin(absTime * 2 * Math.PI * 174.61); // F3
+          const s1b = Math.sin(absTime * 2 * Math.PI * 175.05) * 0.45; // warm chorus detune
           const s2 = Math.sin(absTime * 2 * Math.PI * 261.63) * 0.7; // C4
-          const s3 = Math.sin(absTime * 2 * Math.PI * 220.0) * 0.35; // A3
-          sample = (s1 + s2 + s3) * 0.26;
+          const s3 = Math.sin(absTime * 2 * Math.PI * 220.0) * 0.38; // A3
+          const s4 = Math.sin(absTime * 2 * Math.PI * 87.31) * 0.34; // F2 sub anchor
+          sample = (s1 + s1b + s2 + s3 + s4) * 0.22;
           break;
         }
         default:

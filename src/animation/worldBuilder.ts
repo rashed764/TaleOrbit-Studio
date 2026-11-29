@@ -177,17 +177,48 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     env01Group.add(ridge);
   }
 
+  // Snow/frost accumulation cap material & helper meshes for ENV-01
+  const snowCapMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xeaf2f8,
+      roughness: 0.72,
+      transparent: true,
+      opacity: 0,
+    }),
+  );
+  const snowCaps: THREE.Mesh[] = [];
+
   // Plowed soil plot in foreground/midground
   const soilMat = track(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0x5b4230),
       roughness: 0.95,
+      metalness: 0.05,
     }),
   );
   const soilPlot = new THREE.Mesh(track(new THREE.BoxGeometry(8.5, 0.06, 6.2)), soilMat);
   soilPlot.position.set(0, 0.02, 2.2);
   soilPlot.receiveShadow = true;
   env01Group.add(soilPlot);
+
+  // Subtle wet rainwater puddles between crop furrows (active in Scene 03)
+  const puddleMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3f5361,
+      roughness: 0.16,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0,
+    }),
+  );
+  const puddleMeshes: THREE.Mesh[] = [];
+  for (let i = 0; i < 4; i++) {
+    const puddle = new THREE.Mesh(track(new THREE.CircleGeometry(0.42 + (i % 2) * 0.16, 14)), puddleMat);
+    puddle.rotation.x = -Math.PI / 2;
+    puddle.position.set(-2.25 + i * 1.5, 0.056, 1.35 + (i % 2) * 1.45);
+    env01Group.add(puddle);
+    puddleMeshes.push(puddle);
+  }
 
   // 5 raised soil ridges + articulated crop stalks (PROP-03)
   const cropStalks: { group: THREE.Group; leaves: THREE.Mesh[]; stem: THREE.Mesh; baseZ: number; row: number }[] = [];
@@ -225,7 +256,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     }
   }
 
-  // PROP-02: Split-rail wooden fence along z = -1.8
+  // PROP-02: Split-rail wooden fence along z = -1.8 (with frost/snow rail caps)
   const fenceGroup = new THREE.Group();
   const fenceMat = track(new THREE.MeshStandardMaterial({ color: 0x7c5a3f, roughness: 0.88 }));
   for (let i = -4; i <= 4; i++) {
@@ -234,19 +265,28 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     post.castShadow = true;
     addInkEdges(post);
     fenceGroup.add(post);
+
+    const postCap = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.04, 0.16)), snowCapMat);
+    postCap.position.set(i * 1.45, 0.96, -1.8);
+    fenceGroup.add(postCap);
+    snowCaps.push(postCap);
   }
-  for (let railY of [0.35, 0.7]) {
+  for (const railY of [0.35, 0.7]) {
     const rail = new THREE.Mesh(track(new THREE.BoxGeometry(11.8, 0.08, 0.07)), fenceMat);
     rail.position.set(0, railY, -1.75);
     rail.castShadow = true;
     addInkEdges(rail);
     fenceGroup.add(rail);
   }
+  const topRailSnow = new THREE.Mesh(track(new THREE.BoxGeometry(11.8, 0.035, 0.075)), snowCapMat);
+  topRailSnow.position.set(0, 0.755, -1.75);
+  fenceGroup.add(topRailSnow);
+  snowCaps.push(topRailSnow);
   env01Group.add(fenceGroup);
 
-  // Composite 3D Farmhouse (left-back: x=-3.6, z=-5.0)
+  // Composite 3D New England Farmhouse (left-back: x=-3.05, z=-5.0)
   const farmhouse = new THREE.Group();
-  farmhouse.position.set(-3.6, 0, -5.0);
+  farmhouse.position.set(-3.05, 0, -5.0);
   farmhouse.rotation.y = 0.28;
 
   const stoneMat = track(
@@ -262,9 +302,11 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   const houseWallMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, map: clapboardTex, roughness: 0.78 }));
   const roofSlateMat = track(new THREE.MeshStandardMaterial({ color: 0x454a54, roughness: 0.82 }));
   const windowGlowMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xf9dfa0, emissive: 0xffb347, emissiveIntensity: 0.35, roughness: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: 0xf9dfa0, emissive: 0xffb347, emissiveIntensity: 0.42, roughness: 0.3 }),
   );
   const trimMat = track(new THREE.MeshStandardMaterial({ color: 0x4b3832, roughness: 0.7 }));
+  const shutterMat = track(new THREE.MeshStandardMaterial({ color: 0x2f4d43, roughness: 0.75 }));
+  const whiteTrimMat = track(new THREE.MeshStandardMaterial({ color: 0xf0e8d9, roughness: 0.68 }));
 
   const plinth = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.35, 2.7)), stoneMat);
   plinth.position.y = 0.175;
@@ -278,44 +320,135 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   addInkEdges(houseBody);
   farmhouse.add(houseBody);
 
+  // Corner trim boards
+  for (const cx of [-1.58, 1.58]) {
+    for (const cz of [-1.23, 1.23]) {
+      const cornerPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 2.02, 0.09)), whiteTrimMat);
+      cornerPost.position.set(cx, 1.35, cz);
+      farmhouse.add(cornerPost);
+    }
+  }
+
   // Gable roof via ExtrudeGeometry
   const roofShape = new THREE.Shape();
-  roofShape.moveTo(-1.85, 0);
-  roofShape.lineTo(0, 1.35);
-  roofShape.lineTo(1.85, 0);
+  roofShape.moveTo(-1.88, 0);
+  roofShape.lineTo(0, 1.38);
+  roofShape.lineTo(1.88, 0);
   roofShape.closePath();
   const houseRoofGeo = track(
-    new THREE.ExtrudeGeometry(roofShape, { depth: 2.8, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04 }),
+    new THREE.ExtrudeGeometry(roofShape, { depth: 2.86, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04 }),
   );
-  houseRoofGeo.translate(0, 0, -1.4);
+  houseRoofGeo.translate(0, 0, -1.43);
   const houseRoof = new THREE.Mesh(houseRoofGeo, roofSlateMat);
   houseRoof.position.y = 2.34;
   houseRoof.castShadow = true;
   addInkEdges(houseRoof);
   farmhouse.add(houseRoof);
 
-  // Chimney + door + recessed windows
-  const chimney = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 1.15, 0.45)), track(new THREE.MeshStandardMaterial({ color: 0x864236, roughness: 0.88 })));
+  // Roof snow cap slabs
+  for (const side of [-1, 1]) {
+    const slopeSnow = new THREE.Mesh(track(new THREE.BoxGeometry(2.15, 0.06, 2.82)), snowCapMat);
+    slopeSnow.position.set(side * 0.92, 3.07, 0);
+    slopeSnow.rotation.z = side * -0.635;
+    farmhouse.add(slopeSnow);
+    snowCaps.push(slopeSnow);
+  }
+
+  // Brick chimney + stone cap + animated winter smoke wisps
+  const chimney = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.45, 1.18, 0.45)),
+    track(new THREE.MeshStandardMaterial({ color: 0x864236, roughness: 0.88 })),
+  );
   chimney.position.set(0.95, 3.3, -0.4);
   addInkEdges(chimney);
   farmhouse.add(chimney);
 
-  const door = new THREE.Mesh(track(new THREE.BoxGeometry(0.58, 1.25, 0.1)), trimMat);
-  door.position.set(0, 0.97, 1.26);
+  const chimneyCap = new THREE.Mesh(track(new THREE.BoxGeometry(0.55, 0.09, 0.55)), stoneMat);
+  chimneyCap.position.set(0.95, 3.91, -0.4);
+  addInkEdges(chimneyCap);
+  farmhouse.add(chimneyCap);
+
+  const chimneySmokeMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd9e1e8, roughness: 0.95, transparent: true, opacity: 0.45 }),
+  );
+  const chimneySmokePuffs: THREE.Mesh[] = [];
+  for (let i = 0; i < 4; i++) {
+    const smoke = new THREE.Mesh(track(new THREE.SphereGeometry(0.16 + i * 0.05, 8, 8)), chimneySmokeMat);
+    farmhouse.add(smoke);
+    chimneySmokePuffs.push(smoke);
+  }
+
+  // Front porch deck, stone steps, columns & sloped awning
+  const porchDeck = new THREE.Mesh(track(new THREE.BoxGeometry(2.4, 0.24, 0.88)), trimMat);
+  porchDeck.position.set(0, 0.22, 1.66);
+  porchDeck.castShadow = true;
+  addInkEdges(porchDeck);
+  farmhouse.add(porchDeck);
+
+  const porchStep = new THREE.Mesh(track(new THREE.BoxGeometry(0.96, 0.14, 0.34)), stoneMat);
+  porchStep.position.set(0, 0.07, 2.24);
+  addInkEdges(porchStep);
+  farmhouse.add(porchStep);
+
+  for (const px of [-1.05, -0.45, 0.45, 1.05]) {
+    const pCol = new THREE.Mesh(track(new THREE.CylinderGeometry(0.045, 0.05, 1.28, 8)), whiteTrimMat);
+    pCol.position.set(px, 0.98, 2.0);
+    pCol.castShadow = true;
+    farmhouse.add(pCol);
+  }
+
+  const porchRoof = new THREE.Mesh(track(new THREE.BoxGeometry(2.55, 0.09, 1.02)), roofSlateMat);
+  porchRoof.position.set(0, 1.66, 1.68);
+  porchRoof.rotation.x = 0.22;
+  porchRoof.castShadow = true;
+  addInkEdges(porchRoof);
+  farmhouse.add(porchRoof);
+
+  const porchSnow = new THREE.Mesh(track(new THREE.BoxGeometry(2.5, 0.045, 0.98)), snowCapMat);
+  porchSnow.position.set(0, 1.72, 1.68);
+  porchSnow.rotation.x = 0.22;
+  farmhouse.add(porchSnow);
+  snowCaps.push(porchSnow);
+
+  // Panel door + recessed multi-pane windows with shutters & sills + attic window
+  const door = new THREE.Mesh(track(new THREE.BoxGeometry(0.58, 1.22, 0.1)), trimMat);
+  door.position.set(0, 0.95, 1.26);
   addInkEdges(door);
   farmhouse.add(door);
 
-  for (const wx of [-0.95, 0.95]) {
-    const winFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.68, 0.12)), trimMat);
+  for (const wx of [-0.98, 0.98]) {
+    const winFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.68, 0.12)), whiteTrimMat);
     winFrame.position.set(wx, 1.4, 1.24);
     farmhouse.add(winFrame);
     const pane = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.52, 0.14)), windowGlowMat);
     pane.position.set(wx, 1.4, 1.25);
     farmhouse.add(pane);
+    const sill = new THREE.Mesh(track(new THREE.BoxGeometry(0.7, 0.06, 0.18)), whiteTrimMat);
+    sill.position.set(wx, 1.04, 1.28);
+    farmhouse.add(sill);
+    const muntinV = new THREE.Mesh(track(new THREE.BoxGeometry(0.035, 0.52, 0.16)), whiteTrimMat);
+    muntinV.position.set(wx, 1.4, 1.255);
+    farmhouse.add(muntinV);
+    const muntinH = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.035, 0.16)), whiteTrimMat);
+    muntinH.position.set(wx, 1.4, 1.255);
+    farmhouse.add(muntinH);
+    for (const sx of [-0.39, 0.39]) {
+      const shutter = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.64, 0.06)), shutterMat);
+      shutter.position.set(wx + sx, 1.4, 1.27);
+      addInkEdges(shutter);
+      farmhouse.add(shutter);
+    }
   }
+  const atticWin = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.42, 0.14)), windowGlowMat);
+  atticWin.position.set(0, 2.86, 1.25);
+  farmhouse.add(atticWin);
+  const atticFrame = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.5, 0.12)), whiteTrimMat);
+  atticFrame.position.set(0, 2.86, 1.24);
+  farmhouse.add(atticFrame);
+
   env01Group.add(farmhouse);
 
-  // Composite 3D Red Barn (right-back: x=4.2, z=-6.5)
+  // Composite 3D Red Gambrel Barn (right-back: x=4.2, z=-6.5)
   const barn = new THREE.Group();
   barn.position.set(4.2, 0, -6.5);
   barn.rotation.y = -0.35;
@@ -324,38 +457,112 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   const barnBody = new THREE.Mesh(track(new THREE.BoxGeometry(3.6, 2.3, 3.0)), barnWallMat);
   barnBody.position.y = 1.15;
   barnBody.castShadow = true;
+  barnBody.receiveShadow = true;
   addInkEdges(barnBody);
   barn.add(barnBody);
 
   const gambrelShape = new THREE.Shape();
-  gambrelShape.moveTo(-2.0, 0);
-  gambrelShape.lineTo(-1.3, 1.0);
-  gambrelShape.lineTo(0, 1.6);
-  gambrelShape.lineTo(1.3, 1.0);
-  gambrelShape.lineTo(2.0, 0);
+  gambrelShape.moveTo(-2.02, 0);
+  gambrelShape.lineTo(-1.32, 1.02);
+  gambrelShape.lineTo(0, 1.62);
+  gambrelShape.lineTo(1.32, 1.02);
+  gambrelShape.lineTo(2.02, 0);
   gambrelShape.closePath();
-  const barnRoofGeo = track(new THREE.ExtrudeGeometry(gambrelShape, { depth: 3.3, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04 }));
-  barnRoofGeo.translate(0, 0, -1.65);
+  const barnRoofGeo = track(new THREE.ExtrudeGeometry(gambrelShape, { depth: 3.34, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04 }));
+  barnRoofGeo.translate(0, 0, -1.67);
   const barnRoof = new THREE.Mesh(barnRoofGeo, roofSlateMat);
   barnRoof.position.y = 2.28;
   barnRoof.castShadow = true;
   addInkEdges(barnRoof);
   barn.add(barnRoof);
 
-  const barnDoor = new THREE.Mesh(track(new THREE.BoxGeometry(1.15, 1.45, 0.12)), trimMat);
-  barnDoor.position.set(0, 0.725, 1.5);
+  // Barn ridge snow caps
+  for (const side of [-1, 1]) {
+    const upperSnow = new THREE.Mesh(track(new THREE.BoxGeometry(1.42, 0.055, 3.3)), snowCapMat);
+    upperSnow.position.set(side * 0.66, 3.63, 0);
+    upperSnow.rotation.z = side * -0.43;
+    barn.add(upperSnow);
+    snowCaps.push(upperSnow);
+  }
+
+  // X-brace double barn door + hayloft door + hay hoist beam
+  const barnDoor = new THREE.Mesh(track(new THREE.BoxGeometry(1.25, 1.48, 0.12)), trimMat);
+  barnDoor.position.set(0, 0.74, 1.5);
   addInkEdges(barnDoor);
   barn.add(barnDoor);
+  for (const bx of [-0.31, 0.31]) {
+    for (const rotZ of [0.62, -0.62]) {
+      const brace = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.15, 0.04)), whiteTrimMat);
+      brace.position.set(bx, 0.74, 1.57);
+      brace.rotation.z = rotZ;
+      barn.add(brace);
+    }
+  }
+  const hayDoor = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.68, 0.12)), whiteTrimMat);
+  hayDoor.position.set(0, 2.75, 1.51);
+  addInkEdges(hayDoor);
+  barn.add(hayDoor);
+  const hoistBeam = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.14, 0.65)), trimMat);
+  hoistBeam.position.set(0, 3.55, 1.75);
+  barn.add(hoistBeam);
 
-  const cupola = new THREE.Mesh(track(new THREE.BoxGeometry(0.55, 0.55, 0.55)), houseWallMat);
-  cupola.position.set(0, 4.0, 0);
+  // Cupola + pitched roof + weathervane
+  const cupola = new THREE.Mesh(track(new THREE.BoxGeometry(0.58, 0.56, 0.58)), houseWallMat);
+  cupola.position.set(0, 4.02, 0);
   addInkEdges(cupola);
   barn.add(cupola);
+  const cupolaRoof = new THREE.Mesh(track(new THREE.ConeGeometry(0.52, 0.45, 4)), roofSlateMat);
+  cupolaRoof.position.set(0, 4.5, 0);
+  cupolaRoof.rotation.y = Math.PI / 4;
+  addInkEdges(cupolaRoof);
+  barn.add(cupolaRoof);
+  const vaneMast = new THREE.Mesh(track(new THREE.CylinderGeometry(0.02, 0.02, 0.38, 6)), trimMat);
+  vaneMast.position.set(0, 4.86, 0);
+  barn.add(vaneMast);
+  const vaneArrow = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.04, 0.04)), trimMat);
+  vaneArrow.position.set(0, 5.0, 0);
+  barn.add(vaneArrow);
   env01Group.add(barn);
+
+  // Dry-stone pasture wall & stone well (adding farmstead depth)
+  const stoneWall = new THREE.Mesh(track(new THREE.BoxGeometry(3.4, 0.52, 0.38)), stoneMat);
+  stoneWall.position.set(1.6, 0.26, -3.7);
+  stoneWall.castShadow = true;
+  addInkEdges(stoneWall);
+  env01Group.add(stoneWall);
+  const stoneWallSnow = new THREE.Mesh(track(new THREE.BoxGeometry(3.42, 0.04, 0.4)), snowCapMat);
+  stoneWallSnow.position.set(1.6, 0.54, -3.7);
+  env01Group.add(stoneWallSnow);
+  snowCaps.push(stoneWallSnow);
+
+  const wellGroup = new THREE.Group();
+  wellGroup.position.set(-1.55, 0, -3.4);
+  const wellBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.48, 0.52, 0.58, 12)), stoneMat);
+  wellBase.position.y = 0.29;
+  wellBase.castShadow = true;
+  addInkEdges(wellBase);
+  wellGroup.add(wellBase);
+  for (const wx of [-0.36, 0.36]) {
+    const wPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.07, 0.95, 0.07)), fenceMat);
+    wPost.position.set(wx, 0.9, 0);
+    wellGroup.add(wPost);
+  }
+  const wellRoof = new THREE.Mesh(track(new THREE.ConeGeometry(0.68, 0.42, 4)), roofSlateMat);
+  wellRoof.position.y = 1.52;
+  wellRoof.rotation.y = Math.PI / 4;
+  addInkEdges(wellRoof);
+  wellGroup.add(wellRoof);
+  const wellRoofSnow = new THREE.Mesh(track(new THREE.ConeGeometry(0.66, 0.16, 4)), snowCapMat);
+  wellRoofSnow.position.y = 1.66;
+  wellRoofSnow.rotation.y = Math.PI / 4;
+  wellGroup.add(wellRoofSnow);
+  snowCaps.push(wellRoofSnow);
+  env01Group.add(wellGroup);
 
   // Stylized 3D Pine & Maple Trees (composite trunk + foliage tiers)
   const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x5c3e2d, roughness: 0.9 }));
   const pineMat = track(new THREE.MeshStandardMaterial({ color: 0x3b6c42, roughness: 0.84 }));
+  const mapleMat = track(new THREE.MeshStandardMaterial({ color: 0x5c9640, roughness: 0.82 }));
   const treePositions: [number, number, number][] = [
     [-7.2, -3.5, 1.15],
     [-6.0, -9.0, 1.3],
@@ -379,6 +586,28 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       tree.add(cone);
     }
     env01Group.add(tree);
+  }
+  for (const [mx, mz, sc] of [[-5.1, -2.5, 1.05], [5.8, -3.2, 1.15]] as [number, number, number][]) {
+    const maple = new THREE.Group();
+    maple.position.set(mx, 0, mz);
+    maple.scale.setScalar(sc);
+    const mTrunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.11, 0.17, 1.25, 7)), trunkMat);
+    mTrunk.position.y = 0.62;
+    mTrunk.castShadow = true;
+    maple.add(mTrunk);
+    const canopyCoords: [number, number, number, number][] = [
+      [0, 1.72, 0, 0.74],
+      [-0.45, 1.45, 0.18, 0.52],
+      [0.45, 1.48, -0.15, 0.54],
+    ];
+    for (const [cx, cy, cz, cr] of canopyCoords) {
+      const puff = new THREE.Mesh(track(new THREE.DodecahedronGeometry(cr, 1)), mapleMat);
+      puff.position.set(cx, cy, cz);
+      puff.castShadow = true;
+      addInkEdges(puff, 32);
+      maple.add(puff);
+    }
+    env01Group.add(maple);
   }
 
   // PROP-04: Sparse grain market crate & balance scale (visible in Scene 03)
@@ -455,14 +684,14 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   env01Group.add(charShadow);
 
   // Deterministic Snow & Rain Particle Systems for ENV-01
-  const snowCount = 260;
+  const snowCount = 340;
   const snowPositions = new Float32Array(snowCount * 3);
   const snowGeo = track(new THREE.BufferGeometry());
   snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
   const snowMat = track(
     new THREE.PointsMaterial({
       color: 0xf4f8fc,
-      size: 0.14,
+      size: 0.15,
       map: softParticleTex,
       transparent: true,
       opacity: 0,
@@ -473,7 +702,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   snowPoints.frustumCulled = false;
   env01Group.add(snowPoints);
 
-  const rainCount = 240;
+  const rainCount = 260;
   const rainPositions = new Float32Array(rainCount * 6); // 2 vertices per streak
   const rainGeo = track(new THREE.BufferGeometry());
   rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
@@ -491,58 +720,159 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   scene.add(env02Group);
 
   const oceanSlab = new THREE.Mesh(
-    track(new THREE.BoxGeometry(12, 0.4, 8)),
-    track(new THREE.MeshStandardMaterial({ color: 0x224660, roughness: 0.45, metalness: 0.1 })),
+    track(new THREE.BoxGeometry(12.6, 0.44, 8.4)),
+    track(new THREE.MeshStandardMaterial({ color: 0x20445e, roughness: 0.42, metalness: 0.12 })),
   );
-  oceanSlab.position.y = -0.2;
+  oceanSlab.position.y = -0.22;
   addInkEdges(oceanSlab);
   env02Group.add(oceanSlab);
 
-  const landPlateMat = track(new THREE.MeshStandardMaterial({ color: 0x899e6b, roughness: 0.85 }));
-  // Stylized North America East Coast relief
-  const naRelief = new THREE.Mesh(track(new THREE.BoxGeometry(3.2, 0.32, 4.4)), landPlateMat);
-  naRelief.position.set(-3.4, 0.15, 0.4);
-  addInkEdges(naRelief);
+  const landPlateMat = track(new THREE.MeshStandardMaterial({ color: 0x7e9664, roughness: 0.84 }));
+  const makeLandmassGeo = (pts: [number, number][], depth: number) => {
+    const sh = new THREE.Shape();
+    sh.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+    sh.closePath();
+    const g = track(new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05 }));
+    g.rotateX(-Math.PI / 2);
+    return g;
+  };
+
+  // Sculpted North America East Coast relief
+  const naRelief = new THREE.Mesh(
+    makeLandmassGeo(
+      [
+        [-1.7, -2.3],
+        [0.9, -2.2],
+        [1.55, -1.2],
+        [1.25, -0.1],
+        [1.45, 1.0],
+        [0.4, 2.2],
+        [-1.5, 2.0],
+        [-1.85, 0.1],
+      ],
+      0.34,
+    ),
+    landPlateMat,
+  );
+  naRelief.position.set(-3.45, 0.0, 0.35);
+  addInkEdges(naRelief, 26);
   env02Group.add(naRelief);
 
-  // Stylized Western Europe relief
-  const euRelief = new THREE.Mesh(track(new THREE.BoxGeometry(3.5, 0.34, 4.0)), landPlateMat);
-  euRelief.position.set(3.2, 0.16, -0.3);
-  addInkEdges(euRelief);
+  // Sculpted Western Europe relief
+  const euRelief = new THREE.Mesh(
+    makeLandmassGeo(
+      [
+        [-1.4, -1.9],
+        [1.1, -2.0],
+        [1.8, -0.8],
+        [1.55, 0.9],
+        [0.3, 1.9],
+        [-1.25, 1.5],
+        [-1.65, 0.4],
+        [-1.05, -0.5],
+      ],
+      0.36,
+    ),
+    landPlateMat,
+  );
+  euRelief.position.set(3.25, 0.0, -0.25);
+  addInkEdges(euRelief, 26);
   env02Group.add(euRelief);
 
-  // Regional frost overlay patches (strictly regional over Europe & North America!)
+  // Appalachian & Alpine low-poly mountain chains
+  const alpineMat = track(new THREE.MeshStandardMaterial({ color: 0x6b7c74, roughness: 0.88 }));
+  for (const [px, pz, h] of [
+    [-3.9, -0.4, 0.58],
+    [-3.3, 0.35, 0.65],
+    [-2.8, 0.95, 0.52],
+    [3.1, -0.2, 0.7],
+    [3.85, -0.55, 0.62],
+    [2.65, -0.8, 0.48],
+  ] as [number, number, number][]) {
+    const peak = new THREE.Mesh(track(new THREE.ConeGeometry(0.46, h, 5)), alpineMat);
+    peak.position.set(px, 0.35 + h * 0.5, pz);
+    addInkEdges(peak, 25);
+    env02Group.add(peak);
+  }
+
+  // Regional frost overlay patches & drifting cold-front clouds
   const frostPatchMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xd8eaf4,
       roughness: 0.65,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.86,
     }),
   );
-  const naFrost = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, 0.08, 2.5)), frostPatchMat);
-  naFrost.position.set(-3.2, 0.34, -0.3);
+  const naFrost = new THREE.Mesh(
+    makeLandmassGeo(
+      [
+        [-1.25, -1.3],
+        [0.85, -1.1],
+        [1.05, 0.4],
+        [-0.4, 1.2],
+        [-1.3, 0.2],
+      ],
+      0.08,
+    ),
+    frostPatchMat,
+  );
+  naFrost.position.set(-3.4, 0.35, -0.25);
   env02Group.add(naFrost);
-  const euFrost = new THREE.Mesh(track(new THREE.BoxGeometry(2.9, 0.08, 2.4)), frostPatchMat);
-  euFrost.position.set(3.1, 0.35, -0.6);
+  const euFrost = new THREE.Mesh(
+    makeLandmassGeo(
+      [
+        [-1.1, -1.2],
+        [1.0, -1.25],
+        [1.3, 0.35],
+        [-0.2, 1.1],
+        [-1.15, 0.2],
+      ],
+      0.08,
+    ),
+    frostPatchMat,
+  );
+  euFrost.position.set(3.25, 0.37, -0.55);
   env02Group.add(euFrost);
 
-  // Rural stone cottage & pines vignette (rises into view in second half of Scene 02)
+  const coldFrontClouds: THREE.Mesh[] = [];
+  const frontCloudMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd4e4f2, roughness: 0.9, transparent: true, opacity: 0.42 }),
+  );
+  for (let i = 0; i < 6; i++) {
+    const cloud = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.28 + (i % 3) * 0.08, 1)), frontCloudMat);
+    cloud.scale.set(1.45, 0.36, 0.95);
+    cloud.position.set(-3.8 + i * 1.5, 1.75 + (i % 2) * 0.24, -1.6 + (i % 3) * 0.75);
+    env02Group.add(cloud);
+    coldFrontClouds.push(cloud);
+  }
+
+  // Rural stone cottage & frosted pines vignette (rises into view in second half of Scene 02)
   const ruralVignette = new THREE.Group();
   ruralVignette.position.set(0, 0.38, 1.5);
-  const cottageWall = new THREE.Mesh(track(new THREE.BoxGeometry(1.7, 1.1, 1.3)), stoneMat);
-  cottageWall.position.set(1.2, 0.55, -0.5);
+  const cottageWall = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.12, 1.32)), stoneMat);
+  cottageWall.position.set(1.2, 0.56, -0.5);
   addInkEdges(cottageWall);
   ruralVignette.add(cottageWall);
-  const cottageRoof = new THREE.Mesh(track(new THREE.ConeGeometry(1.25, 0.85, 4)), roofSlateMat);
-  cottageRoof.position.set(1.2, 1.52, -0.5);
+  const cottageWin = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.38, 0.08)), windowGlowMat);
+  cottageWin.position.set(1.2, 0.6, 0.17);
+  ruralVignette.add(cottageWin);
+  const cottageRoof = new THREE.Mesh(track(new THREE.ConeGeometry(1.28, 0.88, 4)), roofSlateMat);
+  cottageRoof.position.set(1.2, 1.54, -0.5);
   cottageRoof.rotation.y = Math.PI / 4;
   addInkEdges(cottageRoof);
   ruralVignette.add(cottageRoof);
-  const frostTree = new THREE.Mesh(track(new THREE.ConeGeometry(0.65, 1.65, 7)), frostPatchMat);
-  frostTree.position.set(-1.3, 0.9, -0.2);
-  addInkEdges(frostTree, 35);
-  ruralVignette.add(frostTree);
+  const cottageRoofSnow = new THREE.Mesh(track(new THREE.ConeGeometry(1.22, 0.35, 4)), frostPatchMat);
+  cottageRoofSnow.position.set(1.2, 1.82, -0.5);
+  cottageRoofSnow.rotation.y = Math.PI / 4;
+  ruralVignette.add(cottageRoofSnow);
+  for (const [fx, fz, fh] of [[-1.3, -0.2, 1.65], [-1.9, -0.65, 1.25]] as [number, number, number][]) {
+    const fTree = new THREE.Mesh(track(new THREE.ConeGeometry(0.62, fh, 7)), frostPatchMat);
+    fTree.position.set(fx, fh * 0.52, fz);
+    addInkEdges(fTree, 35);
+    ruralVignette.add(fTree);
+  }
   env02Group.add(ruralVignette);
 
   // =========================================================================
@@ -552,15 +882,30 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   scene.add(env03Group);
 
   const tropicalOcean = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(80, 80)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1b5c74, roughness: 0.32, metalness: 0.15 })),
+    track(new THREE.PlaneGeometry(90, 90)),
+    track(new THREE.MeshStandardMaterial({ color: 0x185269, roughness: 0.3, metalness: 0.18 })),
   );
   tropicalOcean.rotation.x = -Math.PI / 2;
   env03Group.add(tropicalOcean);
 
-  // Sculpted island base + tropical coastal foliage skirt
+  // Expanding volcanic ocean shockwave / wave rings around Sumbawa
+  const oceanWaveMats: THREE.MeshBasicMaterial[] = [];
+  const oceanWaves: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const wMat = track(
+      new THREE.MeshBasicMaterial({ color: 0x7fd4e6, transparent: true, opacity: 0.38, side: THREE.DoubleSide }),
+    );
+    const wave = new THREE.Mesh(track(new THREE.RingGeometry(0.85, 1.0, 32)), wMat);
+    wave.rotation.x = -Math.PI / 2;
+    wave.position.y = 0.04;
+    env03Group.add(wave);
+    oceanWaves.push(wave);
+    oceanWaveMats.push(wMat);
+  }
+
+  // Sculpted island base + tropical coastal foliage skirt + palm groves
   const islandBase = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(7.8, 10.2, 1.1, 20)),
+    track(new THREE.CylinderGeometry(7.8, 10.2, 1.1, 24)),
     track(new THREE.MeshStandardMaterial({ color: 0x3b6e38, roughness: 0.88 })),
   );
   islandBase.position.y = 0.45;
@@ -568,39 +913,72 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   env03Group.add(islandBase);
 
   const foothills = new THREE.Mesh(
-    track(new THREE.ConeGeometry(6.3, 2.3, 18, 1, true)),
+    track(new THREE.ConeGeometry(6.3, 2.3, 20, 1, true)),
     track(new THREE.MeshStandardMaterial({ color: 0x456b38, roughness: 0.9, side: THREE.DoubleSide })),
   );
   foothills.position.y = 1.65;
   env03Group.add(foothills);
 
-  // Mount Tambora stratovolcano via LatheGeometry
+  // Sumbawa coastal palm silhouettes & volcanic rocky crags
+  const palmMat = track(new THREE.MeshStandardMaterial({ color: 0x4b7d3b, roughness: 0.85 }));
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + 0.25;
+    const rad = 7.4 + (i % 2) * 0.8;
+    const palm = new THREE.Group();
+    palm.position.set(Math.cos(ang) * rad, 0.95, Math.sin(ang) * rad);
+    const pTrunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.12, 0.95, 6)), trunkMat);
+    pTrunk.position.y = 0.48;
+    pTrunk.rotation.z = Math.cos(ang) * 0.14;
+    palm.add(pTrunk);
+    const pCrown = new THREE.Mesh(track(new THREE.ConeGeometry(0.55, 0.35, 6)), palmMat);
+    pCrown.position.y = 0.98;
+    palm.add(pCrown);
+    env03Group.add(palm);
+  }
+
+  // Mount Tambora stratovolcano via radially sculpted LatheGeometry
   const volcanoProfile = [
-    new THREE.Vector2(5.4, 0.8),
-    new THREE.Vector2(3.8, 2.0),
-    new THREE.Vector2(2.3, 3.6),
-    new THREE.Vector2(1.45, 4.9),
-    new THREE.Vector2(1.05, 5.1),
+    new THREE.Vector2(5.45, 0.8),
+    new THREE.Vector2(4.4, 1.55),
+    new THREE.Vector2(3.45, 2.4),
+    new THREE.Vector2(2.35, 3.65),
+    new THREE.Vector2(1.48, 4.92),
+    new THREE.Vector2(1.06, 5.12),
     new THREE.Vector2(0.55, 4.35),
     new THREE.Vector2(0.0, 4.2),
   ];
-  const volcanoGeo = track(new THREE.LatheGeometry(volcanoProfile, 24));
+  const volcanoGeo = track(new THREE.LatheGeometry(volcanoProfile, 32));
+  const vPos = volcanoGeo.attributes.position;
+  for (let i = 0; i < vPos.count; i++) {
+    const vx = vPos.getX(i);
+    const vy = vPos.getY(i);
+    const vz = vPos.getZ(i);
+    const r = Math.hypot(vx, vz);
+    if (r > 1.15 && vy < 4.95) {
+      const ang = Math.atan2(vz, vx);
+      const ridge = Math.sin(ang * 7 + vy * 0.9) * 0.18 + Math.cos(ang * 11 - vy * 1.4) * 0.09;
+      const scale = 1 + (ridge * (vy - 0.8)) / (r * 2.2);
+      vPos.setX(i, vx * scale);
+      vPos.setZ(i, vz * scale);
+    }
+  }
+  volcanoGeo.computeVertexNormals();
   const volcanoMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xbda799,
       map: basaltPbr.albedoMap,
       roughnessMap: basaltPbr.roughnessMap,
       bumpMap: basaltPbr.bumpMap,
-      bumpScale: 0.06,
+      bumpScale: 0.075,
       roughness: 0.92,
     }),
   );
   const volcanoMesh = new THREE.Mesh(volcanoGeo, volcanoMat);
   volcanoMesh.name = 'MountTamboraCone';
-  addInkEdges(volcanoMesh, 30);
+  addInkEdges(volcanoMesh, 26);
   env03Group.add(volcanoMesh);
 
-  // Glowing caldera core (targeted by SelectiveBloomEffect)
+  // Glowing caldera core & pulsing eruption PointLight (targeted by SelectiveBloomEffect)
   const magmaMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xff6a1a,
@@ -609,16 +987,47 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       roughness: 0.4,
     }),
   );
-  const magmaCore = new THREE.Mesh(track(new THREE.CircleGeometry(0.95, 16)), magmaMat);
+  const magmaCore = new THREE.Mesh(track(new THREE.CircleGeometry(1.02, 20)), magmaMat);
   magmaCore.name = 'TamboraMagmaCore';
   magmaCore.rotation.x = -Math.PI / 2;
-  magmaCore.position.y = 4.65;
+  magmaCore.position.y = 4.66;
   env03Group.add(magmaCore);
 
-  // Dark volcanic ash puffs (opaque turbulent plume)
-  const ashPuffs: THREE.Mesh[] = [];
+  const calderaLight = new THREE.PointLight(0xff6b22, 0, 26, 1.5);
+  calderaLight.position.set(0, 5.6, 0);
+  env03Group.add(calderaLight);
+
+  const fissures: THREE.Mesh[] = [];
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + 0.15;
+    const fis = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.95, 0.14)), magmaMat);
+    fis.position.set(Math.cos(ang) * 1.38, 4.45, Math.sin(ang) * 1.38);
+    fis.rotation.y = -ang;
+    fis.rotation.z = 0.46;
+    env03Group.add(fis);
+    fissures.push(fis);
+  }
+
+  // Pyroclastic shockwave ring + anvil umbrella plume + ash puffs
+  const shockwaveMat = track(
+    new THREE.MeshBasicMaterial({ color: 0xd8c2b0, transparent: true, opacity: 0, side: THREE.DoubleSide }),
+  );
+  const shockwaveRing = new THREE.Mesh(track(new THREE.TorusGeometry(1.4, 0.16, 8, 32)), shockwaveMat);
+  shockwaveRing.rotation.x = Math.PI / 2;
+  shockwaveRing.position.y = 5.4;
+  env03Group.add(shockwaveRing);
+
   const ashMat = track(new THREE.MeshStandardMaterial({ color: 0x2c2729, roughness: 0.96 }));
-  for (let i = 0; i < 18; i++) {
+  const anvilPuffs: THREE.Mesh[] = [];
+  for (let i = 0; i < 7; i++) {
+    const puff = new THREE.Mesh(track(new THREE.DodecahedronGeometry(1.15 + (i % 2) * 0.35, 1)), ashMat);
+    puff.scale.set(1.35, 0.52, 1.35);
+    env03Group.add(puff);
+    anvilPuffs.push(puff);
+  }
+
+  const ashPuffs: THREE.Mesh[] = [];
+  for (let i = 0; i < 24; i++) {
     const puff = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.65 + (i % 4) * 0.25, 1)), ashMat);
     env03Group.add(puff);
     ashPuffs.push(puff);
@@ -630,9 +1039,9 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     new THREE.MeshStandardMaterial({
       color: 0xf4c96b,
       emissive: 0xe6a832,
-      emissiveIntensity: 0.72,
+      emissiveIntensity: 0.78,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.55,
       roughness: 0.4,
     }),
   );
@@ -642,6 +1051,25 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     so2StreamPuffs.push(gas);
   }
 
+  // Rising glowing ember sparks during Tambora eruption
+  const emberCount = 120;
+  const emberPositions = new Float32Array(emberCount * 3);
+  const emberGeo = track(new THREE.BufferGeometry());
+  emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPositions, 3));
+  const emberMat = track(
+    new THREE.PointsMaterial({
+      color: 0xff8c36,
+      size: 0.24,
+      map: softParticleTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  const emberPoints = new THREE.Points(emberGeo, emberMat);
+  emberPoints.frustumCulled = false;
+  env03Group.add(emberPoints);
+
   // Deterministic Rapier-baked ballistic volcanic tephra boulders (Scene 05)
   let activePhysicsSim: BakedPhysicsSimulation = buildAnalyticalBallisticSimulation();
   const ejectaMat = track(
@@ -650,7 +1078,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       map: basaltPbr.albedoMap,
       roughnessMap: basaltPbr.roughnessMap,
       emissive: 0xff4b14,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 1.1,
       roughness: 0.84,
     }),
   );
@@ -676,26 +1104,37 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   // Troposphere -> Tropopause -> Stratosphere glowing altitude bands
   const tropoBand = new THREE.Mesh(
     track(new THREE.CylinderGeometry(9, 9, 0.08, 32, 1, true)),
-    track(new THREE.MeshBasicMaterial({ color: 0x7cb8df, transparent: true, opacity: 0.35, side: THREE.DoubleSide })),
+    track(new THREE.MeshBasicMaterial({ color: 0x7cb8df, transparent: true, opacity: 0.42, side: THREE.DoubleSide })),
   );
   tropoBand.position.y = 4.0;
   env04Group.add(tropoBand);
 
   const stratoBand = new THREE.Mesh(
     track(new THREE.CylinderGeometry(9, 9, 0.08, 32, 1, true)),
-    track(new THREE.MeshBasicMaterial({ color: 0xe2b866, transparent: true, opacity: 0.4, side: THREE.DoubleSide })),
+    track(new THREE.MeshBasicMaterial({ color: 0xe2b866, transparent: true, opacity: 0.45, side: THREE.DoubleSide })),
   );
   stratoBand.position.y = 9.5;
   env04Group.add(stratoBand);
 
-  // Rising SO2 gas molecules (Scene 06)
+  // Heavy volcanic ash cloud deck settling below tropopause (y < 3.6 in Scene 06)
+  const settledAshPuffs: THREE.Mesh[] = [];
+  for (let i = 0; i < 10; i++) {
+    const ashLayer = new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.7 + (i % 3) * 0.25, 1)), ashMat);
+    ashLayer.scale.set(1.4, 0.65, 1.2);
+    env04Group.add(ashLayer);
+    settledAshPuffs.push(ashLayer);
+  }
+
+  // Rising bonded triatomic SO2 gas molecules (Scene 06 -> reacting in Scene 07)
   const so2Molecules: THREE.Group[] = [];
   const sulfurCoreMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xf2bf49, emissive: 0xc88a1e, emissiveIntensity: 0.45, roughness: 0.35 }),
+    new THREE.MeshStandardMaterial({ color: 0xf2bf49, emissive: 0xc88a1e, emissiveIntensity: 0.55, roughness: 0.35 }),
   );
   const oxygenAtomMat = track(
     new THREE.MeshStandardMaterial({ color: 0xd95f59, roughness: 0.35 }),
   );
+  const bondMat = track(new THREE.MeshStandardMaterial({ color: 0xe8dfd0, roughness: 0.5 }));
+  const bondGeo = track(new THREE.CylinderGeometry(0.036, 0.036, 0.28, 8));
   for (let i = 0; i < 16; i++) {
     const mol = new THREE.Group();
     const sAtom = new THREE.Mesh(track(new THREE.SphereGeometry(0.24, 14, 14)), sulfurCoreMat);
@@ -703,30 +1142,58 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     const o2 = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 12, 12)), oxygenAtomMat);
     o1.position.set(0.26, 0.14, 0);
     o2.position.set(-0.26, 0.14, 0);
-    mol.add(sAtom, o1, o2);
+    const b1 = new THREE.Mesh(bondGeo, bondMat);
+    b1.position.set(0.13, 0.07, 0);
+    b1.rotation.z = -1.08;
+    const b2 = new THREE.Mesh(bondGeo, bondMat);
+    b2.position.set(-0.13, 0.07, 0);
+    b2.rotation.z = 1.08;
+    mol.add(sAtom, o1, o2, b1, b2);
     env04Group.add(mol);
     so2Molecules.push(mol);
   }
 
-  // Stylized macro crystalline sulfate aerosols (Scene 07)
-  const aerosolClusters: THREE.Mesh[] = [];
+  // H2O / OH oxidant motes participating in Scene 07 chemical transformation
+  const oxidantMotes: THREE.Mesh[] = [];
+  const oxidantMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x7bc9ff, emissive: 0x3b8ec9, emissiveIntensity: 0.45, roughness: 0.3 }),
+  );
+  for (let i = 0; i < 12; i++) {
+    const mote = new THREE.Mesh(track(new THREE.SphereGeometry(0.09, 10, 10)), oxidantMat);
+    env04Group.add(mote);
+    oxidantMotes.push(mote);
+  }
+
+  // Stylized macro crystalline sulfate aerosols + reflective albedo halos (Scene 07)
+  const aerosolClusters: THREE.Group[] = [];
   const aerosolMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xa6f0ec,
       emissive: 0x2d7b8c,
-      emissiveIntensity: 0.35,
-      roughness: 0.16,
-      metalness: 0.1,
+      emissiveIntensity: 0.42,
+      roughness: 0.14,
+      metalness: 0.12,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     }),
   );
+  const haloMat = track(
+    new THREE.MeshBasicMaterial({ color: 0xbffaf6, transparent: true, opacity: 0.42 }),
+  );
   for (let i = 0; i < 24; i++) {
-    const drop = new THREE.Mesh(track(new THREE.IcosahedronGeometry(0.22 + (i % 3) * 0.08, 0)), aerosolMat);
+    const cluster = new THREE.Group();
+    const rSize = 0.22 + (i % 3) * 0.08;
+    const drop = new THREE.Mesh(track(new THREE.IcosahedronGeometry(rSize, 0)), aerosolMat);
     addInkEdges(drop, 20);
-    env04Group.add(drop);
-    aerosolClusters.push(drop);
+    cluster.add(drop);
+    if (i % 2 === 0) {
+      const halo = new THREE.Mesh(track(new THREE.TorusGeometry(rSize * 1.45, 0.018, 6, 20)), haloMat);
+      halo.rotation.x = i * 0.5;
+      cluster.add(halo);
+    }
+    env04Group.add(cluster);
+    aerosolClusters.push(cluster);
   }
 
   // =========================================================================
@@ -808,6 +1275,33 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   const sumbawaPin = makePin(sumbawaPos, 0xff7733);
   const euPin = makePin(europePos, 0x7fd4f7);
 
+  // Deep-space 360-star field for ENV-05 orbital scenes
+  const starCount = 360;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const u = ((i * 0.6180339887) % 1) * 2 - 1;
+    const phi = i * 2.39996323;
+    const rad = 42 + (i % 5) * 4.5;
+    const s = Math.sqrt(Math.max(0, 1 - u * u));
+    starPositions[i * 3] = rad * s * Math.cos(phi);
+    starPositions[i * 3 + 1] = rad * u;
+    starPositions[i * 3 + 2] = rad * s * Math.sin(phi);
+  }
+  const starGeo = track(new THREE.BufferGeometry());
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = track(
+    new THREE.PointsMaterial({
+      color: 0xdfeaf7,
+      size: 0.24,
+      map: softParticleTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    }),
+  );
+  const starField = new THREE.Points(starGeo, starMat);
+  env05Group.add(starField);
+
   const buildGreatCircleArc = (a: THREE.Vector3, b: THREE.Vector3, colorHex: number) => {
     const pts: THREE.Vector3[] = [];
     const steps = 28;
@@ -824,34 +1318,56 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       track(new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 })),
     );
     earthMesh.add(tube);
-    return tube;
+    return { tube, curve };
   };
-  const arcToNE = buildGreatCircleArc(sumbawaPos, nePos, 0xf2bf49);
-  const arcToEU = buildGreatCircleArc(sumbawaPos, europePos, 0x9ef5ef);
+  const arcToNEObj = buildGreatCircleArc(sumbawaPos, nePos, 0xf2bf49);
+  const arcToEUObj = buildGreatCircleArc(sumbawaPos, europePos, 0x9ef5ef);
+  const arcToNE = arcToNEObj.tube;
+  const arcToEU = arcToEUObj.tube;
 
-  // Incoming & scattered sunlight rays (Scene 08 explanatory overlay on globe)
+  // Traveling signal beads gliding along great-circle cooling arcs
+  const arcPulseNE = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.09, 10, 10)),
+    track(new THREE.MeshBasicMaterial({ color: 0xfff1a8 })),
+  );
+  const arcPulseEU = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.09, 10, 10)),
+    track(new THREE.MeshBasicMaterial({ color: 0xbffaf6 })),
+  );
+  earthMesh.add(arcPulseNE, arcPulseEU);
+
+  // Incoming & scattered sunlight rays with 3D directional arrowheads (Scene 08)
   const sunRaysGroup = new THREE.Group();
-  const rayInMat = track(new THREE.MeshBasicMaterial({ color: 0xffdc64, transparent: true, opacity: 0.88 }));
-  const rayScatterMat = track(new THREE.MeshBasicMaterial({ color: 0xa6f0ec, transparent: true, opacity: 0.78 }));
-  const sunRays: { incoming: THREE.Mesh; scattered: THREE.Mesh; passThrough: boolean; baseY: number }[] = [];
+  const rayInMat = track(new THREE.MeshBasicMaterial({ color: 0xffdc64, transparent: true, opacity: 0.9 }));
+  const rayScatterMat = track(new THREE.MeshBasicMaterial({ color: 0xa6f0ec, transparent: true, opacity: 0.84 }));
+  const sunRays: { incoming: THREE.Group; scattered: THREE.Group; passThrough: boolean; baseY: number }[] = [];
 
   for (let i = 0; i < 7; i++) {
     const yOff = (i - 3) * 0.65;
-    const incoming = new THREE.Mesh(track(new THREE.CylinderGeometry(0.032, 0.032, 2.6, 8)), rayInMat);
-    incoming.rotation.z = Math.PI / 2;
-    incoming.position.set(5.1, yOff, 1.3);
-    sunRaysGroup.add(incoming);
+    const inGroup = new THREE.Group();
+    const inShaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.032, 0.032, 2.4, 8)), rayInMat);
+    inShaft.rotation.z = Math.PI / 2;
+    const inTip = new THREE.Mesh(track(new THREE.ConeGeometry(0.095, 0.26, 8)), rayInMat);
+    inTip.rotation.z = Math.PI / 2;
+    inTip.position.x = -1.25;
+    inGroup.add(inShaft, inTip);
+    inGroup.position.set(5.1, yOff, 1.3);
+    sunRaysGroup.add(inGroup);
 
     const passThrough = i % 2 === 0;
-    const scattered = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.025, 0.025, 1.8, 8)),
-      passThrough ? rayInMat : rayScatterMat,
-    );
-    scattered.rotation.z = passThrough ? Math.PI / 2 : Math.PI / 2 + (i % 3 === 1 ? 0.65 : -0.65);
-    scattered.position.set(passThrough ? 2.7 : 4.2, yOff + (passThrough ? 0 : 0.45), 1.3);
-    sunRaysGroup.add(scattered);
+    const scGroup = new THREE.Group();
+    const scMat = passThrough ? rayInMat : rayScatterMat;
+    const scShaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.026, 1.75, 8)), scMat);
+    scShaft.rotation.z = Math.PI / 2;
+    const scTip = new THREE.Mesh(track(new THREE.ConeGeometry(0.085, 0.24, 8)), scMat);
+    scTip.rotation.z = passThrough ? Math.PI / 2 : -Math.PI / 2;
+    scTip.position.x = passThrough ? -0.92 : 0.92;
+    scGroup.add(scShaft, scTip);
+    scGroup.rotation.z = passThrough ? 0 : i % 3 === 1 ? 0.65 : -0.65;
+    scGroup.position.set(passThrough ? 2.7 : 4.2, yOff + (passThrough ? 0 : 0.45), 1.3);
+    sunRaysGroup.add(scGroup);
 
-    sunRays.push({ incoming, scattered, passThrough, baseY: yOff });
+    sunRays.push({ incoming: inGroup, scattered: scGroup, passThrough, baseY: yOff });
   }
   env05Group.add(sunRaysGroup);
 
@@ -893,8 +1409,11 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
   const _ejectaPos = new THREE.Vector3();
   const _ejectaQuat = new THREE.Quaternion();
   const _dofTargetWorld = new THREE.Vector3();
+  const _warmMaple = new THREE.Color(0x5c9640);
+  const _coldMaple = new THREE.Color(0x8e7255);
   const bloomObjects: THREE.Object3D[] = [
     magmaCore,
+    ...fissures,
     ...so2StreamPuffs,
     ...volcanicEjectaMeshes,
     ...so2Molecules,
@@ -902,6 +1421,10 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
     nePin,
     sumbawaPin,
     euPin,
+    arcPulseNE,
+    arcPulseEU,
+    ...sunRays.map((r) => r.incoming),
+    ...sunRays.map((r) => r.scattered),
   ];
 
   const activeProps: Record<string, { visible: boolean; state: string }> = {};
@@ -947,6 +1470,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
       sunRaysGroup.visible = false;
       charShadow.visible = false;
       handles.charVisible = false;
+      calderaLight.intensity = 0;
       for (const key of Object.keys(activeProps)) delete activeProps[key];
       for (const c of callouts) c.visible = false;
 
@@ -968,12 +1492,38 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         const bg = _warmSky.clone().lerp(_coldSky, coldFactor);
         (scene.background as THREE.Color).copy(bg);
         fog.color.copy(bg);
-        fog.density = lerp(0.015, 0.032, coldFactor);
+        fog.density = lerp(0.014, 0.032, coldFactor);
 
         groundMat.color.copy(_warmGrass).lerp(sc.id === '09' || sc.id === '10' ? _frozenGrass : _coldGrass, coldFactor);
         soilMat.color.copy(_warmSoil).lerp(_coldSoil, sc.id === '09' || sc.id === '10' ? 0.72 : coldFactor * 0.45);
+        mapleMat.color.copy(_warmMaple).lerp(_coldMaple, coldFactor);
         keyLight.intensity = lerp(1.9, 1.15, coldFactor);
         keyLight.color.setHex(coldFactor > 0.5 ? 0xdbe6f2 : 0xfff1d6);
+
+        // Snow/frost caps on roofs, porch, well, stone wall & fence rails
+        const snowCapAlpha =
+          sc.id === '01'
+            ? smoothstep(0.62, 0.96, p) * 0.55
+            : sc.id === '03'
+              ? smoothstep(0.55, 0.85, p) * 0.82
+              : 0.95;
+        snowCapMat.opacity = snowCapAlpha;
+        for (let i = 0; i < snowCaps.length; i++) {
+          snowCaps[i].visible = snowCapAlpha > 0.02;
+        }
+
+        // Animated farmhouse chimney smoke in chill/winter weather
+        const showSmoke = coldFactor > 0.35;
+        chimneySmokeMat.opacity = showSmoke ? 0.42 * smoothstep(0.35, 0.85, coldFactor) : 0;
+        for (let i = 0; i < chimneySmokePuffs.length; i++) {
+          const sm = chimneySmokePuffs[i];
+          sm.visible = showSmoke;
+          if (showSmoke) {
+            const ph = ((i / chimneySmokePuffs.length) + t * 0.28) % 1;
+            sm.position.set(0.95 + ph * 0.7, 4.05 + ph * 1.45, -0.4 - ph * 0.25);
+            sm.scale.setScalar(0.6 + ph * 1.3);
+          }
+        }
 
         // Crops state
         const damage = sc.id === '01' ? coldFactor * 0.2 : sc.id === '03' ? 0.65 : 1.0;
@@ -989,22 +1539,23 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           st.group.scale.y = lerp(1.0, 0.68, damage);
         }
 
-        // Snow, Rain & PROP-01 / PROP-04 continuity states
+        // Snow, Rain, wet soil specular & PROP-01 / PROP-04 continuity states
         let snowOpacity = 0;
         let rainOpacity = 0;
         if (sc.id === '01') {
           snowOpacity = smoothstep(0.48, 0.85, p) * 0.92;
-          // Held by CHAR-01 when p < 0.52; resting near fence when >= 0.52
           basketGroup.visible = p >= 0.52;
           basketGroup.rotation.set(0, 0.2, 0);
           basketMat.color.setHex(0xc89e59);
           basketSeeds.visible = true;
           basketFrost.visible = false;
+          soilMat.roughness = 0.95;
+          puddleMat.opacity = 0;
           activeProps['PROP-01'] = { visible: true, state: 'full_golden_seeds' };
           activeProps['PROP-02'] = { visible: true, state: 'dry_timber' };
           activeProps['PROP-03'] = { visible: true, state: 'upright_green_shoots' };
         } else if (sc.id === '03') {
-          rainOpacity = p < 0.65 ? 0.62 : lerp(0.62, 0.15, (p - 0.65) / 0.35);
+          rainOpacity = p < 0.65 ? 0.68 : lerp(0.68, 0.18, (p - 0.65) / 0.35);
           snowOpacity = smoothstep(0.45, 0.72, p) * 0.88;
           crateGroup.visible = p > 0.48;
           basketGroup.visible = true;
@@ -1012,25 +1563,35 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           basketMat.color.setHex(0xa8834a);
           basketSeeds.visible = false;
           basketFrost.visible = false;
+          soilMat.roughness = lerp(0.88, 0.42, smoothstep(0.1, 0.45, p));
+          puddleMat.opacity = smoothstep(0.15, 0.5, p) * 0.58;
           activeProps['PROP-01'] = { visible: true, state: 'empty_abandoned_beside_fence' };
           activeProps['PROP-02'] = { visible: true, state: 'wet_darkened_timber' };
           activeProps['PROP-03'] = { visible: true, state: 'rain_soaked_drooping' };
           activeProps['PROP-04'] = { visible: crateGroup.visible, state: 'sparse_scarcity_crate' };
         } else if (sc.id === '09') {
-          snowOpacity = 0.75;
-          rainOpacity = 0.25;
+          snowOpacity = 0.78;
+          rainOpacity = 0.28;
           basketGroup.visible = true;
           basketGroup.rotation.set(0.08, 0.42, 0.12);
           basketMat.color.setHex(0x8a704c);
           basketSeeds.visible = false;
           basketFrost.visible = true;
+          soilMat.roughness = 0.72;
+          puddleMat.opacity = 0.25;
           activeProps['PROP-01'] = { visible: true, state: 'weathered_frost_dusted' };
           activeProps['PROP-02'] = { visible: true, state: 'frost_rimmed_timber' };
           activeProps['PROP-03'] = { visible: true, state: 'wilted_stunted_frosted' };
         } else if (sc.id === '10') {
-          snowOpacity = 0.65;
+          snowOpacity = 0.68;
+          soilMat.roughness = 0.82;
+          puddleMat.opacity = 0.12;
           activeProps['PROP-02'] = { visible: true, state: 'frost_rimmed_aerial' };
           activeProps['PROP-03'] = { visible: true, state: 'wilted_aerial' };
+        }
+
+        for (let i = 0; i < puddleMeshes.length; i++) {
+          puddleMeshes[i].visible = puddleMat.opacity > 0.02;
         }
 
         snowMat.opacity = snowOpacity;
@@ -1038,7 +1599,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           const arr = snowGeo.attributes.position.array as Float32Array;
           for (let i = 0; i < snowCount; i++) {
             const seed = i * 17.31;
-            const x = (((seed * 3.1 + t * (0.6 + (i % 3) * 0.2)) % 18) + 18) % 18 - 9;
+            const drift = Math.sin(t * 1.4 + i) * 0.28;
+            const x = (((seed * 3.1 + t * (0.65 + (i % 3) * 0.22) + drift) % 18) + 18) % 18 - 9;
             const y = 8.5 - (((seed * 1.7 + t * (1.8 + (i % 4) * 0.3)) % 8.5) + 8.5) % 8.5;
             const z = (((seed * 2.3) % 14) + 14) % 14 - 7;
             arr[i * 3] = x;
@@ -1086,8 +1648,12 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         env02Group.visible = true;
         (scene.background as THREE.Color).setHex(0x526475);
         fog.color.setHex(0x526475);
-        fog.density = 0.015;
+        fog.density = 0.014;
 
+        for (let i = 0; i < coldFrontClouds.length; i++) {
+          const cl = coldFrontClouds[i];
+          cl.position.x = -3.8 + i * 1.5 + Math.sin(t * 0.7 + i) * 0.45;
+        }
         ruralVignette.position.y = lerp(-2.2, 0.38, smoothstep(0.35, 0.72, p));
       }
 
@@ -1098,21 +1664,53 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         env03Group.visible = true;
         (scene.background as THREE.Color).copy(_volcanoSky);
         fog.color.copy(_volcanoSky);
-        fog.density = 0.013;
+        fog.density = 0.012;
         keyLight.color.setHex(0xffc994);
-        keyLight.intensity = 2.0;
+        keyLight.intensity = 2.05;
 
         const erupt = smoothstep(0.18, 0.92, p);
-        magmaMat.emissiveIntensity = 1.2 + erupt * 3.0 + Math.sin(t * 9) * 0.4;
+        magmaMat.emissiveIntensity = 1.3 + erupt * 3.4 + Math.sin(t * 9) * 0.45;
+        calderaLight.intensity = erupt * (6.2 + Math.sin(t * 11) * 1.1);
+
+        // Ocean wave rings radiating from Sumbawa
+        for (let i = 0; i < oceanWaves.length; i++) {
+          const ph = ((i / oceanWaves.length) + t * 0.35) % 1;
+          oceanWaves[i].scale.setScalar(10.5 + ph * 8.5);
+          oceanWaveMats[i].opacity = (1 - ph) * 0.36;
+        }
+
+        // Pyroclastic shockwave ring expanding near eruption onset
+        const shockProg = smoothstep(0.18, 0.56, p);
+        shockwaveRing.visible = shockProg > 0.01 && shockProg < 0.99;
+        shockwaveRing.scale.setScalar(1.0 + shockProg * 5.2);
+        shockwaveRing.position.y = 5.35 + shockProg * 1.8;
+        shockwaveMat.opacity = shockProg > 0 ? Math.sin(shockProg * Math.PI) * 0.65 : 0;
+
+        // Organic volumetric umbrella cloud crown at top of eruption column
+        for (let i = 0; i < anvilPuffs.length; i++) {
+          const ap = anvilPuffs[i];
+          ap.visible = erupt > 0.32;
+          if (ap.visible) {
+            const ang = (i / Math.max(1, anvilPuffs.length - 1)) * Math.PI * 2 + t * 0.12;
+            const ringR = i === 0 ? 0 : (1.2 + erupt * 1.6);
+            ap.position.set(
+              Math.cos(ang) * ringR,
+              lerp(8.6, 12.8, erupt) + (i === 0 ? 0.55 : 0),
+              Math.sin(ang) * ringR,
+            );
+            const scAnv = 0.5 + erupt * 0.75;
+            ap.scale.set(1.35 * scAnv, 0.56 * scAnv, 1.35 * scAnv);
+          }
+        }
 
         for (let i = 0; i < ashPuffs.length; i++) {
           const puff = ashPuffs[i];
-          const phase = ((i / ashPuffs.length) + t * 0.22) % 1;
-          const height = 4.9 + phase * (1.5 + erupt * 8.2);
-          const spread = 0.35 + phase * (1.2 + erupt * 2.4);
-          const angle = i * 2.1 + t * 0.4;
+          const phase = ((i / ashPuffs.length) + t * 0.24) % 1;
+          const height = 4.9 + phase * (1.5 + erupt * 8.5);
+          const spread = 0.35 + phase * (1.2 + erupt * 2.5);
+          const angle = i * 2.1 + t * 0.42;
           puff.position.set(Math.cos(angle) * spread * 0.55, height, Math.sin(angle) * spread * 0.55);
-          const s = (0.4 + erupt * 0.9) * (0.65 + phase * 1.1);
+          const s = (0.42 + erupt * 0.92) * (0.65 + phase * 1.12);
           puff.scale.setScalar(s);
           puff.visible = erupt > 0.05;
         }
@@ -1120,10 +1718,25 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         for (let i = 0; i < so2StreamPuffs.length; i++) {
           const gas = so2StreamPuffs[i];
           const phase = ((i / so2StreamPuffs.length) + t * 0.28) % 1;
-          const height = 6.5 + phase * (3.0 + erupt * 7.5);
-          gas.position.set(Math.sin(i * 1.9 + t) * 0.75, height, Math.cos(i * 1.4 + t) * 0.75);
+          const height = 6.5 + phase * (3.0 + erupt * 7.8);
+          gas.position.set(Math.sin(i * 1.9 + t) * 0.78, height, Math.cos(i * 1.4 + t) * 0.78);
           gas.scale.setScalar(0.65 + phase * 0.85);
           gas.visible = erupt > 0.32;
+        }
+
+        // Rising incandescent embers
+        emberMat.opacity = erupt > 0.12 ? erupt * 0.9 : 0;
+        if (emberMat.opacity > 0.01) {
+          const eArr = emberGeo.attributes.position.array as Float32Array;
+          for (let i = 0; i < emberCount; i++) {
+            const ph = ((i / emberCount) + t * 0.45) % 1;
+            const ang = i * 2.3999 + t * 0.9;
+            const rad = 0.4 + ph * (1.8 + erupt * 2.2);
+            eArr[i * 3] = Math.cos(ang) * rad;
+            eArr[i * 3 + 1] = 4.8 + ph * (4.2 + erupt * 7.2);
+            eArr[i * 3 + 2] = Math.sin(ang) * rad;
+          }
+          emberGeo.attributes.position.needsUpdate = true;
         }
 
         for (let i = 0; i < volcanicEjectaMeshes.length; i++) {
@@ -1137,7 +1750,7 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         }
 
         callouts[0].visible = true; // MOUNT TAMBORA · SUMBAWA · APRIL 1815
-        tamboraAnchor.set(0, 6.2, 0);
+        tamboraAnchor.set(0, 14.8, 0);
       }
 
       // -------------------------------------------------------------------
@@ -1152,6 +1765,16 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         keyLight.intensity = 1.65;
 
         const isMacro = sc.id === '07';
+        for (let i = 0; i < settledAshPuffs.length; i++) {
+          const ash = settledAshPuffs[i];
+          ash.visible = !isMacro;
+          if (!isMacro) {
+            const ang = (i / settledAshPuffs.length) * Math.PI * 2 + t * 0.14;
+            const r = 1.5 + (i % 3) * 1.1;
+            ash.position.set(Math.cos(ang) * r, 2.35 + (i % 2) * 0.45 - p * 0.45, Math.sin(ang) * r);
+          }
+        }
+
         for (let i = 0; i < so2Molecules.length; i++) {
           const mol = so2Molecules[i];
           const angle = i * 1.4 + t * 0.55;
@@ -1161,6 +1784,16 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           mol.rotation.set(t * 0.6 + i, t * 0.4, 0);
           mol.scale.setScalar(isMacro ? 1 - smoothstep(0.15, 0.75, p) * 0.85 : 1.0);
           mol.visible = !isMacro || p < 0.78;
+        }
+
+        for (let i = 0; i < oxidantMotes.length; i++) {
+          const mote = oxidantMotes[i];
+          mote.visible = isMacro && p < 0.82;
+          if (mote.visible) {
+            const ang = i * 1.8 - t * 0.9;
+            const r = lerp(2.8, 0.7, smoothstep(0.05, 0.65, p)) + (i % 3) * 0.25;
+            mote.position.set(Math.cos(ang) * r, 10.35 + Math.sin(i * 2.1 + t) * 0.9, Math.sin(ang) * r);
+          }
         }
 
         for (let i = 0; i < aerosolClusters.length; i++) {
@@ -1176,13 +1809,14 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
 
         if (sc.id === '06') {
           callouts[1].visible = p < 0.6;
-          ashWorldAnchor.set(-1.6, 3.6, 0);
+          ashWorldAnchor.set(-1.6, 3.2, 0);
           callouts[2].visible = true;
           so2WorldAnchor.set(0, lerp(4.8, 9.6, p), 0);
         } else {
-          callouts[3].visible = p > 0.25;
-          callouts[3].sublabel = 'MACRO SCIENTIFIC VIEW';
-          aerosolWorldAnchor.set(0, 12.2, 0);
+          callouts[3].visible = p > 0.15;
+          callouts[3].label = 'SO₂ + H₂O / OH → SULFATE AEROSOLS';
+          callouts[3].sublabel = 'STRATOSPHERIC TRANSFORMATION';
+          aerosolWorldAnchor.set(0, 12.6, 0);
         }
       }
 
@@ -1197,6 +1831,10 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
         keyLight.position.set(10, 6, 8);
         keyLight.intensity = 1.9;
 
+        const arcPhase = (t * 0.55) % 1;
+        arcToNEObj.curve.getPointAt(arcPhase, arcPulseNE.position);
+        arcToEUObj.curve.getPointAt((arcPhase + 0.35) % 1, arcPulseEU.position);
+
         if (sc.id === '04') {
           // Geographically grounded rotation from North America (lon -71) to Indonesia (lon 118)
           const rotY = lerp(-0.35, -3.63, smoothstep(0.08, 0.88, p));
@@ -1207,6 +1845,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           euPin.visible = true;
           arcToNE.visible = true;
           arcToEU.visible = false;
+          arcPulseNE.visible = true;
+          arcPulseEU.visible = false;
           beltMat.opacity = 0;
         } else if (sc.id === '08') {
           const rotY = -3.63 + p * 2.5;
@@ -1217,6 +1857,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           euPin.visible = false;
           arcToNE.visible = false;
           arcToEU.visible = false;
+          arcPulseNE.visible = false;
+          arcPulseEU.visible = false;
           beltMat.opacity = smoothstep(0.05, 0.3, p) * 0.88;
           sunRaysGroup.visible = p > 0.22;
 
@@ -1241,6 +1883,8 @@ export function buildTaleorbitWorld(renderer: THREE.WebGLRenderer, isSoftwareGl:
           euPin.visible = true;
           arcToNE.visible = true;
           arcToEU.visible = true;
+          arcPulseNE.visible = true;
+          arcPulseEU.visible = true;
           beltMat.opacity = 0.55;
         }
       }

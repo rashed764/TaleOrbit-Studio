@@ -112,9 +112,12 @@ export function buildExportFilename(config: ExportConfig): string {
   const preset = EXPORT_PRESETS[config.presetId];
   const resTag = `${preset.width}x${preset.height}`;
   if (config.scope === 'scene') {
-    return `taleorbit_scene_${config.sceneId}_${resTag}.mp4`;
+    return `taleorbit_scene_${config.sceneId}_${resTag}_v2.mp4`;
   }
-  return `taleorbit_the_summer_that_never_came_${resTag}.mp4`;
+  if (config.presetId === 'master_1080') {
+    return 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4';
+  }
+  return `The_Summer_That_Never_Came_TALEORBIT_v2_${resTag}.mp4`;
 }
 
 export function formatBytes(bytes: number): string {

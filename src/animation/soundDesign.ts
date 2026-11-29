@@ -155,7 +155,13 @@ export class ProceduralSoundEngine {
       const duck = speaking ? 1 - cue.duckUnderNarration : 1;
       const level = cue.gain * env * duck;
 
-      if (cue.generator === 'meadow_breeze' || cue.generator === 'cold_wind' || cue.generator === 'rain_patter' || cue.generator === 'whoosh_sweep') {
+      if (
+        cue.generator === 'meadow_breeze' ||
+        cue.generator === 'seed_rustle' ||
+        cue.generator === 'cold_wind' ||
+        cue.generator === 'rain_patter' ||
+        cue.generator === 'whoosh_sweep'
+      ) {
         windSum += level;
       } else if (cue.generator === 'volcanic_rumble' || cue.generator === 'eruption_boom' || cue.generator === 'title_impact') {
         rumbleSum += level;

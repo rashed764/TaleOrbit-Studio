@@ -1,6 +1,13 @@
 import { Play } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
+import {
+  ACTIVE_PROJECT_ID,
+  buildEmptyStageWorld,
+  disposeThreeSceneGraph,
+  getActiveProjectDescriptor,
+  type ActiveProjectDescriptor,
+} from '../animation/activeProject';
 import { AssetPipelineManager } from '../animation/assetPipeline';
 import { renderCompositeFrame, renderOverlay2dLayer } from '../animation/compositor2d';
 import {
@@ -56,6 +63,7 @@ export interface CinemaStageHandle {
   setPlaying: (playing: boolean) => void;
   capturePngDataUrl: () => string | null;
   getPreflightQc: () => PreflightQcSummary | null;
+  clearRenderSessionMedia: () => void;
   exportMp4: (
     config: ExportConfig,
     onProgress: (progress: ExportProgress) => void,
@@ -64,6 +72,7 @@ export interface CinemaStageHandle {
 }
 
 interface CinemaStageProps {
+  project?: ActiveProjectDescriptor;
   initialFrame: number;
   playing: boolean;
   showSubtitles: boolean;
@@ -91,6 +100,7 @@ function detectSoftwareGl(): { isSoftware: boolean; gpu: string } {
 export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
   function CinemaStage(
     {
+      project = getActiveProjectDescriptor(ACTIVE_PROJECT_ID),
       initialFrame,
       playing,
       showSubtitles,
@@ -108,6 +118,8 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
     const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
+    const projectIsEmpty = project.isEmpty || project.totalFrames <= 0;
+    const projectTotalFrames = project.totalFrames;
 
     const stateRef = useRef({
       frame: initialFrame,
@@ -192,17 +204,21 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
       const assetManager = new AssetPipelineManager();
       let envTex: THREE.Texture | null = null;
-      const world = buildTaleorbitWorld(renderer, isSoftwareGl);
+      const world = projectIsEmpty
+        ? buildEmptyStageWorld()
+        : buildTaleorbitWorld(renderer, isSoftwareGl);
 
-      void assetManager.createEnvironmentMap(renderer).then(({ texture }) => {
-        if (disposed) {
-          texture.dispose();
-          return;
-        }
-        envTex = texture;
-        world.scene.environment = texture;
-        requestRender();
-      });
+      if (!projectIsEmpty) {
+        void assetManager.createEnvironmentMap(renderer).then(({ texture }) => {
+          if (disposed) {
+            texture.dispose();
+            return;
+          }
+          envTex = texture;
+          world.scene.environment = texture;
+          requestRender();
+        });
+      }
 
       const postPipeline = createTaleorbitPostPipeline(renderer, world.scene, world.camera, {
         bloomObjects: world.bloomObjects,
@@ -210,20 +226,22 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       });
       postPipeline.setSize(previewDims.width, previewDims.height);
 
-      if (!isSoftwareGl) {
+      if (!isSoftwareGl && !projectIsEmpty) {
         renderer.compile(world.scene, world.camera);
       }
 
-      // Asynchronously bake deterministic Rapier WASM volcanic ejecta & upgrade preview
-      void getOrBakeRapierSimulation()
-        .then((baked) => {
-          if (disposed) return;
-          world.setPhysicsSimulation(baked);
-          requestRender();
-        })
-        .catch(() => {
-          // Keep synchronous analytical ballistic simulation on fallback
-        });
+      // Asynchronously bake deterministic Rapier WASM volcanic ejecta only when story project is active
+      if (!projectIsEmpty) {
+        void getOrBakeRapierSimulation()
+          .then((baked) => {
+            if (disposed) return;
+            world.setPhysicsSimulation(baked);
+            requestRender();
+          })
+          .catch(() => {
+            // Keep synchronous analytical ballistic simulation on fallback
+          });
+      }
 
       const soundEngine = new ProceduralSoundEngine();
       soundEngineRef.current = soundEngine;
@@ -234,6 +252,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       let disposed = false;
 
       const drawFrame = (f: number) => {
+        if (projectIsEmpty) {
+          renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = QUALITY_PROFILES.preview_fast.toneMappingExposure;
+          renderer.render(world.scene, world.camera);
+          overlayCtx.clearRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+          return;
+        }
         const ev = evaluateTimeline(f);
         world.updateForEvaluation(ev);
         const fxActive = stateRef.current.enablePostprocessing;
@@ -374,19 +399,28 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
         webglCanvas.removeEventListener('webglcontextlost', handleContextLost);
+        const audioEl = audioRef.current;
+        if (audioEl) {
+          audioEl.pause();
+          audioEl.removeAttribute('src');
+          audioEl.load();
+        }
         soundEngine.dispose();
+        soundEngineRef.current = null;
         postPipeline.dispose();
+        disposeThreeSceneGraph(world.scene);
         world.dispose();
         assetManager.dispose();
         envTex?.dispose();
         renderer.dispose();
         engineRef.current = null;
       };
-    }, []);
+    }, [project.id, projectIsEmpty]);
 
     useImperativeHandle(ref, () => ({
       seekToFrame(targetFrame: number) {
-        const clamped = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.floor(targetFrame)));
+        if (projectIsEmpty) return;
+        const clamped = Math.max(0, Math.min(projectTotalFrames - 1, Math.floor(targetFrame)));
         const now = performance.now();
         stateRef.current.frame = clamped;
         stateRef.current.clockAnchorSec = clamped / FPS;
@@ -405,12 +439,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       },
 
       setPlaying(shouldPlay: boolean) {
+        if (projectIsEmpty) return;
         const eng = engineRef.current;
         if (!eng) return;
         const audioEl = audioRef.current;
 
         if (shouldPlay) {
-          if (stateRef.current.frame >= TOTAL_FRAMES - 1) {
+          if (stateRef.current.frame >= projectTotalFrames - 1) {
             stateRef.current.frame = 0;
           }
           const now = performance.now();
@@ -446,7 +481,27 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         return runPreflightQcAudit(eng.world.scene);
       },
 
+      clearRenderSessionMedia() {
+        stateRef.current.playing = false;
+        callbacksRef.current.onPlayStateChange(false);
+        const audioEl = audioRef.current;
+        if (audioEl) {
+          audioEl.pause();
+          if (projectIsEmpty) {
+            audioEl.removeAttribute('src');
+            audioEl.load();
+          }
+        }
+        const eng = engineRef.current;
+        if (eng) {
+          eng.exportBusy = false;
+          eng.overlayCtx.clearRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+          eng.requestRender(stateRef.current.frame);
+        }
+      },
+
       capturePngDataUrl(): string | null {
+        if (projectIsEmpty) return null;
         const eng = engineRef.current;
         const overlayCanvas = overlayCanvasRef.current;
         if (!eng || !overlayCanvas) return null;
@@ -491,6 +546,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         onProgress: (progress: ExportProgress) => void,
         signal?: AbortSignal,
       ): Promise<ExportResultMeta> {
+        if (projectIsEmpty || projectTotalFrames <= 0) {
+          throw new Error('No active story scenes loaded in the Studio project shell.');
+        }
         const eng = engineRef.current;
         const overlayCanvas = overlayCanvasRef.current;
         if (!eng || !overlayCanvas) throw new Error('Renderer not initialized');
@@ -745,18 +803,20 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
     return (
       <div className="relative flex items-center justify-center w-full h-full">
-        <audio
-          ref={audioRef}
-          src={AUDIO_SRC}
-          preload="auto"
-          onLoadedMetadata={(e) => {
-            const el = e.currentTarget;
-            if (stateRef.current.frame > 0) {
-              el.currentTime = stateRef.current.frame / FPS;
-            }
-            callbacksRef.current.onAudioReady?.(el.duration);
-          }}
-        />
+        {project.audioSrc && (
+          <audio
+            ref={audioRef}
+            src={project.audioSrc}
+            preload="auto"
+            onLoadedMetadata={(e) => {
+              const el = e.currentTarget;
+              if (stateRef.current.frame > 0) {
+                el.currentTime = stateRef.current.frame / FPS;
+              }
+              callbacksRef.current.onAudioReady?.(el.duration);
+            }}
+          />
+        )}
         <div
           className="relative aspect-[9/16] h-full max-h-[calc(100vh-220px)] w-auto rounded-xl overflow-hidden border border-[#2A303C] bg-[#0B0E13] shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
           data-testid="cinema-frame-container"
@@ -774,50 +834,67 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             className="absolute inset-0 w-full h-full pointer-events-none"
           />
 
-          {/* Clickable stage overlay to Play/Pause directly on the video */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !stateRef.current.playing;
-              if (next) {
-                stateRef.current.clockAnchorSec = stateRef.current.frame / FPS;
-                stateRef.current.clockAnchorPerfMs = performance.now();
-              }
-              const audioEl = audioRef.current;
-              const eng = engineRef.current;
-              if (!eng) return;
-              if (next) {
-                if (stateRef.current.frame >= TOTAL_FRAMES - 1) {
-                  stateRef.current.frame = 0;
-                  stateRef.current.clockAnchorSec = 0;
+          {projectIsEmpty ? (
+            <div
+              data-testid="empty-project-shell"
+              className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center select-none"
+            >
+              <div className="w-12 h-12 rounded-xl border border-[#2B3342] bg-[#141923] flex items-center justify-center mb-4 text-[#8D98AA]">
+                <Play className="w-5 h-5 opacity-50" />
+              </div>
+              <h1 className="font-display text-lg font-semibold tracking-tight text-[#EDE7DB]">
+                Empty Project Shell
+              </h1>
+              <p className="mt-1.5 text-xs text-[#8D98AA] max-w-[230px] leading-relaxed">
+                Previous story unloaded. Rendering, physics, camera, audio, and QC systems are ready
+                for a new creative project.
+              </p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !stateRef.current.playing;
+                if (next) {
+                  stateRef.current.clockAnchorSec = stateRef.current.frame / FPS;
+                  stateRef.current.clockAnchorPerfMs = performance.now();
                 }
-                soundEngineRef.current?.initAndResume();
-                if (audioEl) {
-                  if (audioEl.readyState >= 1) {
-                    audioEl.currentTime = stateRef.current.frame / FPS;
+                const audioEl = audioRef.current;
+                const eng = engineRef.current;
+                if (!eng) return;
+                if (next) {
+                  if (stateRef.current.frame >= projectTotalFrames - 1) {
+                    stateRef.current.frame = 0;
+                    stateRef.current.clockAnchorSec = 0;
                   }
-                  void audioEl.play().catch(() => {});
+                  soundEngineRef.current?.initAndResume();
+                  if (audioEl) {
+                    if (audioEl.readyState >= 1) {
+                      audioEl.currentTime = stateRef.current.frame / FPS;
+                    }
+                    void audioEl.play().catch(() => {});
+                  }
+                  stateRef.current.playing = true;
+                  callbacksRef.current.onPlayStateChange(true);
+                  eng.tickPlayback();
+                } else {
+                  stateRef.current.playing = false;
+                  audioEl?.pause();
+                  callbacksRef.current.onPlayStateChange(false);
+                  soundEngineRef.current?.update(evaluateTimeline(stateRef.current.frame), false);
+                  eng.requestRender();
                 }
-                stateRef.current.playing = true;
-                callbacksRef.current.onPlayStateChange(true);
-                eng.tickPlayback();
-              } else {
-                stateRef.current.playing = false;
-                audioEl?.pause();
-                callbacksRef.current.onPlayStateChange(false);
-                soundEngineRef.current?.update(evaluateTimeline(stateRef.current.frame), false);
-                eng.requestRender();
-              }
-            }}
-            aria-label={playing ? 'Pause Video' : 'Play Video'}
-            className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent focus-visible:outline-2 focus-visible:outline-[#D97736] cursor-pointer group"
-          >
-            {!playing && (
-              <span className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-[#141821]/85 border border-[#FAF4EC]/30 text-[#FAF4EC] shadow-xl group-hover:scale-105 group-hover:bg-[#D97736] group-hover:text-[#111318] transition-all">
-                <Play className="w-7 h-7 translate-x-0.5" />
-              </span>
-            )}
-          </button>
+              }}
+              aria-label={playing ? 'Pause Video' : 'Play Video'}
+              className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent focus-visible:outline-2 focus-visible:outline-[#D97736] cursor-pointer group"
+            >
+              {!playing && (
+                <span className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-[#141821]/85 border border-[#FAF4EC]/30 text-[#FAF4EC] shadow-xl group-hover:scale-105 group-hover:bg-[#D97736] group-hover:text-[#111318] transition-all">
+                  <Play className="w-7 h-7 translate-x-0.5" />
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
     );

@@ -64,9 +64,6 @@ export function renderOverlay2dLayer(
     if (ev.scene.id === '02') {
       drawCalloutTag(targetCtx, w * 0.5, 310, 'NORTH AMERICA & EUROPE · 1816', 'REGIONAL COLD & FROST');
     }
-    if (ev.scene.id === '07' && ev.sceneProgress > 0.15) {
-      drawCalloutTag(targetCtx, w * 0.5, 320, 'SO₂ + H₂O / OH → SULFATE AEROSOLS', 'STRATOSPHERIC TRANSFORMATION');
-    }
     if (ev.scene.id === '04') {
       drawCalloutTag(targetCtx, w * 0.5, 310, 'NEW ENGLAND → SUMBAWA ISLAND', '10,000+ MILES AWAY');
     }
@@ -190,10 +187,15 @@ function drawCaption(ctx: CanvasRenderingContext2D, text: string, w: number, h: 
 
   for (let i = 0; i < lines.length; i++) {
     const ly = baseY + i * lineH;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 11;
+    ctx.lineWidth = 12;
     ctx.strokeStyle = TALEORBIT_INK;
     ctx.strokeText(lines[i], w * 0.5, ly);
+    ctx.restore();
 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(lines[i], w * 0.5, ly);

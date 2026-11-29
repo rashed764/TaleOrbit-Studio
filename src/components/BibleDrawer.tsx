@@ -51,6 +51,7 @@ import {
 
 interface BibleDrawerProps {
   open: boolean;
+  isEmptyProject?: boolean;
   activeSceneId: SceneId;
   lastExportResult?: ExportResultMeta | null;
   preflightQc?: PreflightQcSummary | null;
@@ -95,6 +96,7 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain'
 
 export function BibleDrawer({
   open,
+  isEmptyProject = false,
   activeSceneId,
   lastExportResult,
   preflightQc,
@@ -159,8 +161,11 @@ export function BibleDrawer({
             Production Bible, Provenance &amp; QC
           </h2>
           <p className="text-xs text-[#9AA3B2]">
-            1080×1920 · {FPS} FPS · {DURATION_SEC.toFixed(2)}s Audio Master ·{' '}
-            {continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'}
+            {isEmptyProject
+              ? `1080×1920 · ${FPS} FPS · Empty Project Shell · 0 active scenes`
+              : `1080×1920 · ${FPS} FPS · ${DURATION_SEC.toFixed(2)}s Audio Master · ${
+                  continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'
+                }`}
           </p>
         </div>
         <button
@@ -177,7 +182,7 @@ export function BibleDrawer({
       <div className="flex items-center gap-1 p-2 border-b border-[#252B36] bg-[#0F131A] overflow-x-auto">
         {(
           [
-            ['scenes', 'Scenes (11)'],
+            ['scenes', isEmptyProject ? 'Scenes (0)' : 'Scenes (11)'],
             ['continuity', 'Continuity'],
             ['shotplan', 'Shot Plan'],
             ['provenance', 'Fact & Assets'],
@@ -202,7 +207,20 @@ export function BibleDrawer({
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
         {/* TAB 1: SCENES */}
-        {tab === 'scenes' && (
+        {tab === 'scenes' && isEmptyProject && (
+          <div
+            data-testid="bible-empty-project-notice"
+            className="p-4 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2 text-xs text-[#B6BDC9]"
+          >
+            <div className="font-semibold text-[#FAF4EC]">Empty Project Shell (0 active scenes)</div>
+            <p className="leading-relaxed">
+              The previous story has been unloaded from the active Studio timeline, stage, and
+              audio engine. Reusable Tracks A–F modules and shared asset pipelines remain intact for
+              your next project.
+            </p>
+          </div>
+        )}
+        {tab === 'scenes' && !isEmptyProject && (
           <>
             <div className="flex items-center justify-between text-xs text-[#9AA3B2] pb-1">
               <span>Canonical timeline ({TOTAL_FRAMES} frames)</span>
@@ -260,7 +278,13 @@ export function BibleDrawer({
         )}
 
         {/* TAB 2: EXECUTABLE CONTINUITY */}
-        {tab === 'continuity' && (
+        {tab === 'continuity' && isEmptyProject && (
+          <div className="p-4 rounded-lg border border-[#252B36] bg-[#161B24] text-xs text-[#B6BDC9]">
+            No active story characters, props, or environments loaded. Continuity verification rules
+            remain ready for new project assets.
+          </div>
+        )}
+        {tab === 'continuity' && !isEmptyProject && (
           <div className="space-y-3">
             <div
               className={`p-3 rounded-lg border text-xs ${
@@ -362,7 +386,13 @@ export function BibleDrawer({
         )}
 
         {/* TAB 3: SHOT DESIGN & ART DIRECTION */}
-        {tab === 'shotplan' && (
+        {tab === 'shotplan' && isEmptyProject && (
+          <div className="p-4 rounded-lg border border-[#252B36] bg-[#161B24] text-xs text-[#B6BDC9]">
+            No active story camera tracks or shots loaded. Spline/keyframe camera rig and shot
+            variety checks are ready.
+          </div>
+        )}
+        {tab === 'shotplan' && !isEmptyProject && (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div
@@ -465,7 +495,13 @@ export function BibleDrawer({
         )}
 
         {/* TAB 4: FACT MAP & ASSET PROVENANCE */}
-        {tab === 'provenance' && (
+        {tab === 'provenance' && isEmptyProject && (
+          <div className="p-4 rounded-lg border border-[#252B36] bg-[#161B24] text-xs text-[#B6BDC9]">
+            No active story provenance claims loaded. Asset pipeline and provenance validators remain
+            available for the next production.
+          </div>
+        )}
+        {tab === 'provenance' && !isEmptyProject && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span
@@ -603,11 +639,19 @@ export function BibleDrawer({
                 </span>
               </div>
               <div className="text-[11px] text-[#B6BDC9]">
-                Audio Cue Manifest:{' '}
-                <span className="font-mono-tabular">
-                  {CANONICAL_AUDIO_CUES.length} cues across NARRATION, MUSIC, AMBIENCE, FOLEY, SFX
+                Tracks A–F Systems:{' '}
+                <span className="font-mono-tabular text-[#9EE3B0]">
+                  PostFX · GLB/PBR · Camera Rig · 5-Track Audio · Rapier3D · 8-Pt QC READY
                 </span>
               </div>
+              {!isEmptyProject && (
+                <div className="text-[11px] text-[#B6BDC9]">
+                  Audio Cue Manifest:{' '}
+                  <span className="font-mono-tabular">
+                    {CANONICAL_AUDIO_CUES.length} cues across NARRATION, MUSIC, AMBIENCE, FOLEY, SFX
+                  </span>
+                </div>
+              )}
               <p className="text-[11px] text-[#8E98A8]">
                 Note: Automated FFprobe/signal checks do not replace human/agent visual inspection
                 of the exported contact sheet and playback audio mix.
