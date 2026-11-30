@@ -8,6 +8,11 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import {
+  ACTIVE_PROJECT_ID,
+  getActiveProjectDescriptor,
+  type ActiveProjectDescriptor,
+} from '../animation/activeProject';
 import { EXTERNAL_ASSET_REGISTRY } from '../animation/assetPipeline';
 import { CANONICAL_AUDIO_CUES } from '../animation/audioPlan';
 import { CAMERA_TRACKS } from '../animation/cameraChoreography';
@@ -19,6 +24,38 @@ import {
 } from '../animation/continuity';
 import type { ExportResultMeta } from '../animation/exportSpec';
 import { SHOT_POST_PRESETS } from '../animation/postprocessingPipeline';
+import {
+  MOLASSES_AUDIO_CUES,
+} from '../animation/projects/molasses1919/audioPlan';
+import {
+  MOLASSES_CAMERA_TRACKS,
+  auditMolassesCameraClipping,
+} from '../animation/projects/molasses1919/cameraChoreography';
+import {
+  MOLASSES_CHARACTER_BIBLE,
+  MOLASSES_ENVIRONMENT_BIBLE,
+  MOLASSES_PROP_BIBLE,
+  runMolassesContinuityAudit,
+} from '../animation/projects/molasses1919/continuity';
+import { MOLASSES_POST_PRESETS } from '../animation/projects/molasses1919/postprocessing';
+import {
+  MOLASSES_ASSET_MANIFEST,
+  MOLASSES_FACT_MAP,
+  buildMolassesAssetManifestJson,
+  formatMolassesFactMapMarkdown,
+} from '../animation/projects/molasses1919/provenance';
+import {
+  MOLASSES_SHOT_DESIGN_PLAN,
+  auditMolassesShotVariety,
+  formatMolassesDesignDecisionsMarkdown,
+} from '../animation/projects/molasses1919/shotDesign';
+import {
+  MOLASSES_DURATION_SEC,
+  MOLASSES_SCENES,
+  MOLASSES_SUBTITLE_CUES,
+  MOLASSES_TOTAL_FRAMES,
+  generateMolassesTimelineMarkdown,
+} from '../animation/projects/molasses1919/timeline';
 import {
   ASSET_MANIFEST,
   FACT_MAP,
@@ -51,6 +88,7 @@ import {
 
 interface BibleDrawerProps {
   open: boolean;
+  project?: ActiveProjectDescriptor;
   isEmptyProject?: boolean;
   activeSceneId: SceneId;
   lastExportResult?: ExportResultMeta | null;
@@ -71,7 +109,7 @@ interface DefectItem {
   status: 'Open' | 'Fixed' | 'Re-checked';
 }
 
-const VISUAL_QC_CHECKLIST = [
+const SUMMER_VISUAL_QC_CHECKLIST = [
   'Staging & 3-plane depth (foreground / midground / background)',
   '2D character identity & #351f22 ink outline consistency (CHAR-01)',
   '3D world geometry & contact shadow grounding',
@@ -80,6 +118,17 @@ const VISUAL_QC_CHECKLIST = [
   'Prop continuity (PROP-01 basket in Scenes 01, 03, 09)',
   'Caption & label legibility in lower safe area at 9:16 phone size',
   'Physical causality (SO2 vs ash separation, partial sunlight scattering)',
+];
+
+const MOLASSES_VISUAL_QC_CHECKLIST = [
+  'Staging & 3-plane Commercial Street depth (foreground cobbles / midground street & tank / background harbor)',
+  '2D character identity & #351f22 ink outline consistency (CHAR-01..03, LIP_SYNC=NONE)',
+  '3D world geometry, contact shadows & elevated railway pier height clearance',
+  'Winter harbor twilight & afternoon daylight progression + Scene 10 cutaway grading',
+  'Shot scale / camera movement variety across all 11 cuts without consecutive repeats',
+  'Prop continuity (PROP-01 tank, PROP-02 seam, PROP-03 wagon, PROP-04 trestle, PROP-05 Engine 31)',
+  'Caption, Scene 09 memorial & Scene 10 verdict stamp legibility in 9:16 safe area',
+  'Physical causality (leaking seam under brown paint, Rapier3D debris burst, 35 mph wave viscosity)',
 ];
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain') {
@@ -96,6 +145,7 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain'
 
 export function BibleDrawer({
   open,
+  project = getActiveProjectDescriptor(ACTIVE_PROJECT_ID),
   isEmptyProject = false,
   activeSceneId,
   lastExportResult,
@@ -114,25 +164,63 @@ export function BibleDrawer({
   const [newDefectTs, setNewDefectTs] = useState('00:00.00');
   const [newDefectSeverity, setNewDefectSeverity] = useState<'High' | 'Medium' | 'Low'>('Medium');
 
-  const continuityAudit = useMemo(() => runContinuityAudit(SCENES), []);
-  const provenanceAudit = useMemo(() => validateProvenanceCompleteness(), []);
-  const shotAudit = useMemo(() => auditShotVariety(SHOT_DESIGN_PLAN), []);
-  const resolvedPreflight = useMemo(
-    () => preflightQc ?? runPreflightQcAudit(null),
-    [preflightQc],
+  const isMolasses = project.id === 'molasses_1919';
+  const scenesList = isMolasses ? MOLASSES_SCENES : SCENES;
+  const subtitleList = isMolasses ? MOLASSES_SUBTITLE_CUES : SUBTITLE_CUES;
+  const totalFrames = isMolasses ? MOLASSES_TOTAL_FRAMES : TOTAL_FRAMES;
+  const durationSec = isMolasses ? MOLASSES_DURATION_SEC : DURATION_SEC;
+  const audioCuesList = isMolasses ? MOLASSES_AUDIO_CUES : CANONICAL_AUDIO_CUES;
+  const factMapList = isMolasses ? MOLASSES_FACT_MAP : FACT_MAP;
+  const assetManifestList = isMolasses ? MOLASSES_ASSET_MANIFEST : ASSET_MANIFEST;
+  const cameraTracksMap = isMolasses ? MOLASSES_CAMERA_TRACKS : CAMERA_TRACKS;
+  const postPresetsMap = isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS;
+  const propBibleList = isMolasses ? MOLASSES_PROP_BIBLE : PROP_BIBLE;
+  const envBibleList = isMolasses ? MOLASSES_ENVIRONMENT_BIBLE : ENVIRONMENT_BIBLE;
+  const visualChecklist = isMolasses ? MOLASSES_VISUAL_QC_CHECKLIST : SUMMER_VISUAL_QC_CHECKLIST;
+  const charactersList = isMolasses
+    ? Object.values(MOLASSES_CHARACTER_BIBLE)
+    : Object.values(CHARACTER_BIBLE);
+
+  const continuityAudit = useMemo(
+    () => (isMolasses ? runMolassesContinuityAudit(MOLASSES_SCENES) : runContinuityAudit(SCENES)),
+    [isMolasses],
   );
+  const provenanceAudit = useMemo(
+    () =>
+      isMolasses
+        ? validateProvenanceCompleteness(MOLASSES_SCENES, MOLASSES_SUBTITLE_CUES, MOLASSES_FACT_MAP)
+        : validateProvenanceCompleteness(),
+    [isMolasses],
+  );
+  const shotAudit = useMemo(
+    () =>
+      isMolasses
+        ? auditMolassesShotVariety(MOLASSES_SHOT_DESIGN_PLAN)
+        : auditShotVariety(SHOT_DESIGN_PLAN),
+    [isMolasses],
+  );
+  const resolvedPreflight = useMemo(() => {
+    if (preflightQc) return preflightQc;
+    if (!isMolasses) return runPreflightQcAudit(null);
+    return runPreflightQcAudit(null, {
+      continuity: continuityAudit,
+      cameraClipping: auditMolassesCameraClipping(),
+      provenanceOk: provenanceAudit.ok,
+      assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
+    });
+  }, [preflightQc, isMolasses, continuityAudit, provenanceAudit.ok]);
+
   const unifiedQcRows = useMemo(
     () =>
       buildUnifiedQcChecklist({
         preflight: resolvedPreflight,
         exportResult: lastExportResult,
+        totalFramesChecked: totalFrames,
       }),
-    [resolvedPreflight, lastExportResult],
+    [resolvedPreflight, lastExportResult, totalFrames],
   );
 
   if (!open) return null;
-
-  const char01 = CHARACTER_BIBLE['CHAR-01'];
 
   const handleAddDefect = () => {
     if (!newDefectNote.trim()) return;
@@ -163,7 +251,7 @@ export function BibleDrawer({
           <p className="text-xs text-[#9AA3B2]">
             {isEmptyProject
               ? `1080×1920 · ${FPS} FPS · Empty Project Shell · 0 active scenes`
-              : `1080×1920 · ${FPS} FPS · ${DURATION_SEC.toFixed(2)}s Audio Master · ${
+              : `1080×1920 · ${project.fps} FPS · ${durationSec.toFixed(2)}s Audio Master · ${
                   continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'
                 }`}
           </p>
@@ -182,7 +270,7 @@ export function BibleDrawer({
       <div className="flex items-center gap-1 p-2 border-b border-[#252B36] bg-[#0F131A] overflow-x-auto">
         {(
           [
-            ['scenes', isEmptyProject ? 'Scenes (0)' : 'Scenes (11)'],
+            ['scenes', isEmptyProject ? 'Scenes (0)' : `Scenes (${scenesList.length})`],
             ['continuity', 'Continuity'],
             ['shotplan', 'Shot Plan'],
             ['provenance', 'Fact & Assets'],
@@ -223,11 +311,15 @@ export function BibleDrawer({
         {tab === 'scenes' && !isEmptyProject && (
           <>
             <div className="flex items-center justify-between text-xs text-[#9AA3B2] pb-1">
-              <span>Canonical timeline ({TOTAL_FRAMES} frames)</span>
+              <span>Canonical timeline ({totalFrames} frames)</span>
               <button
                 type="button"
                 onClick={() =>
-                  downloadTextFile('timeline.md', generateTimelineMarkdown(), 'text/markdown')
+                  downloadTextFile(
+                    'timeline.md',
+                    isMolasses ? generateMolassesTimelineMarkdown() : generateTimelineMarkdown(),
+                    'text/markdown',
+                  )
                 }
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2A3242] bg-[#181D27] hover:text-white"
               >
@@ -235,9 +327,9 @@ export function BibleDrawer({
                 <span>timeline.md</span>
               </button>
             </div>
-            {SCENES.map((sc) => {
+            {scenesList.map((sc) => {
               const isActive = sc.id === activeSceneId;
-              const cues = CANONICAL_AUDIO_CUES.filter((c) => c.sceneIds.includes(sc.id));
+              const cues = audioCuesList.filter((c) => c.sceneIds.includes(sc.id));
               return (
                 <button
                   key={sc.id}
@@ -311,33 +403,38 @@ export function BibleDrawer({
               ))}
             </div>
 
-            <div className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2.5">
-              <div className="flex items-baseline justify-between">
-                <h3 className="font-semibold text-[#FAF4EC]">
-                  {char01.id} — {char01.name}
-                </h3>
-                <span className="font-mono-tabular text-xs text-[#9AA3B2]">
-                  Lip Sync: {char01.lipSyncMode}
-                </span>
+            {charactersList.map((charEntry) => (
+              <div
+                key={charEntry.id}
+                className="p-3.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2.5"
+              >
+                <div className="flex items-baseline justify-between">
+                  <h3 className="font-semibold text-[#FAF4EC]">
+                    {charEntry.id} — {charEntry.name}
+                  </h3>
+                  <span className="font-mono-tabular text-xs text-[#9AA3B2]">
+                    Lip Sync: {charEntry.lipSyncMode}
+                  </span>
+                </div>
+                <p className="text-xs text-[#B6BDC9]">{charEntry.notes}</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {Object.entries(charEntry.palette).map(([key, hex]) => (
+                    <div key={key} className="flex items-center gap-2 text-xs text-[#C8CFD9]">
+                      <span
+                        className="w-3.5 h-3.5 rounded border border-white/20 shrink-0"
+                        style={{ backgroundColor: hex }}
+                      />
+                      <span className="capitalize">{key}</span>
+                      <span className="font-mono-tabular text-[10px] text-[#8A93A3] ml-auto">
+                        {hex}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <p className="text-xs text-[#B6BDC9]">{char01.notes}</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {Object.entries(char01.palette).map(([key, hex]) => (
-                  <div key={key} className="flex items-center gap-2 text-xs text-[#C8CFD9]">
-                    <span
-                      className="w-3.5 h-3.5 rounded border border-white/20 shrink-0"
-                      style={{ backgroundColor: hex }}
-                    />
-                    <span className="capitalize">{key}</span>
-                    <span className="font-mono-tabular text-[10px] text-[#8A93A3] ml-auto">
-                      {hex}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            ))}
 
-            {PROP_BIBLE.map((prop) => {
+            {propBibleList.map((prop) => {
               const propChecks = continuityAudit.checks.filter((c) => c.targetId === prop.id);
               return (
                 <div
@@ -368,7 +465,7 @@ export function BibleDrawer({
               );
             })}
 
-            {ENVIRONMENT_BIBLE.map((env) => (
+            {envBibleList.map((env) => (
               <div
                 key={env.id}
                 className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1"
@@ -409,7 +506,9 @@ export function BibleDrawer({
                 onClick={() =>
                   downloadTextFile(
                     'design_decisions.md',
-                    formatDesignDecisionsMarkdown(),
+                    isMolasses
+                      ? formatMolassesDesignDecisionsMarkdown()
+                      : formatDesignDecisionsMarkdown(),
                     'text/markdown',
                   )
                 }
@@ -420,11 +519,11 @@ export function BibleDrawer({
               </button>
             </div>
 
-            {SHOT_DESIGN_PLAN.map((shot) => {
+            {(isMolasses ? MOLASSES_SHOT_DESIGN_PLAN : SHOT_DESIGN_PLAN).map((shot) => {
               const activeProfId = profileOverrides[shot.sceneId] ?? shot.profileId;
               const prof = ART_DIRECTION_PROFILES[activeProfId];
-              const camTrack = CAMERA_TRACKS[shot.sceneId];
-              const postPreset = SHOT_POST_PRESETS[shot.sceneId];
+              const camTrack = cameraTracksMap[shot.sceneId];
+              const postPreset = postPresetsMap[shot.sceneId];
               const firstKf = camTrack.keyframes[0];
               return (
                 <div
@@ -439,7 +538,7 @@ export function BibleDrawer({
                     <button
                       type="button"
                       onClick={() => {
-                        const sc = SCENES.find((s) => s.id === shot.sceneId);
+                        const sc = scenesList.find((s) => s.id === shot.sceneId);
                         if (sc) onJumpToScene(sc.startFrame);
                       }}
                       className="text-xs font-semibold text-[#FAF4EC] hover:text-[#E9BE72] text-left"
@@ -510,14 +609,18 @@ export function BibleDrawer({
                 }`}
               >
                 {provenanceAudit.ok
-                  ? `All ${SUBTITLE_CUES.length} cues & ${SCENES.length} scenes linked to evidence`
+                  ? `All ${subtitleList.length} cues & ${scenesList.length} scenes linked to evidence`
                   : `Uncovered cues: ${provenanceAudit.uncoveredSubtitleCues.join(', ')}`}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
-                    downloadTextFile('fact_map.md', formatFactMapMarkdown(), 'text/markdown')
+                    downloadTextFile(
+                      'fact_map.md',
+                      isMolasses ? formatMolassesFactMapMarkdown() : formatFactMapMarkdown(),
+                      'text/markdown',
+                    )
                   }
                   className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-xs"
                 >
@@ -529,7 +632,7 @@ export function BibleDrawer({
                   onClick={() =>
                     downloadTextFile(
                       'asset_manifest.json',
-                      buildAssetManifestJson(),
+                      isMolasses ? buildMolassesAssetManifestJson() : buildAssetManifestJson(),
                       'application/json',
                     )
                   }
@@ -542,9 +645,9 @@ export function BibleDrawer({
             </div>
 
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9AA3B2] pt-1">
-              Fact Map ({FACT_MAP.length} claims)
+              Fact Map ({factMapList.length} claims)
             </h3>
-            {FACT_MAP.map((claim) => (
+            {factMapList.map((claim) => (
               <div
                 key={claim.id}
                 className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1.5"
@@ -576,9 +679,9 @@ export function BibleDrawer({
             ))}
 
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9AA3B2] pt-2">
-              Asset Provenance Manifest ({ASSET_MANIFEST.length} assets)
+              Asset Provenance Manifest ({assetManifestList.length} assets)
             </h3>
-            {ASSET_MANIFEST.map((asset) => (
+            {assetManifestList.map((asset) => (
               <div
                 key={asset.assetId}
                 className="p-2.5 rounded-lg border border-[#252B36] bg-[#161B24] space-y-1 text-xs"
@@ -648,7 +751,7 @@ export function BibleDrawer({
                 <div className="text-[11px] text-[#B6BDC9]">
                   Audio Cue Manifest:{' '}
                   <span className="font-mono-tabular">
-                    {CANONICAL_AUDIO_CUES.length} cues across NARRATION, MUSIC, AMBIENCE, FOLEY, SFX
+                    {audioCuesList.length} cues across NARRATION, MUSIC, AMBIENCE, FOLEY, SFX
                   </span>
                 </div>
               )}
@@ -694,10 +797,10 @@ export function BibleDrawer({
             {/* Audio Cue Lanes Visualization */}
             <div className="p-3 rounded-lg border border-[#252B36] bg-[#161B24] space-y-2">
               <div className="text-xs font-semibold text-[#FAF4EC]">
-                Canonical Audio Cue Lanes (00:00 – {formatTimecode(DURATION_SEC)})
+                Canonical Audio Cue Lanes (00:00 – {formatTimecode(durationSec)})
               </div>
               {(['NARRATION', 'MUSIC', 'AMBIENCE', 'FOLEY', 'SFX'] as const).map((track) => {
-                const trackCues = CANONICAL_AUDIO_CUES.filter((c) => c.trackType === track);
+                const trackCues = audioCuesList.filter((c) => c.trackType === track);
                 return (
                   <div key={track} className="space-y-0.5">
                     <div className="flex justify-between text-[10px] font-mono-tabular text-[#9AA3B2]">
@@ -706,8 +809,11 @@ export function BibleDrawer({
                     </div>
                     <div className="relative h-3 rounded bg-[#0E121A] border border-[#222938] overflow-hidden">
                       {trackCues.map((c) => {
-                        const left = (c.startSec / DURATION_SEC) * 100;
-                        const width = Math.max(1.5, ((c.endSec - c.startSec) / DURATION_SEC) * 100);
+                        const left = (c.startSec / Math.max(1, durationSec)) * 100;
+                        const width = Math.max(
+                          1.5,
+                          ((c.endSec - c.startSec) / Math.max(1, durationSec)) * 100,
+                        );
                         return (
                           <div
                             key={c.id}
@@ -797,7 +903,7 @@ export function BibleDrawer({
                 Human / Agent Visual QC Checklist
               </div>
               <div className="space-y-1.5">
-                {VISUAL_QC_CHECKLIST.map((item, idx) => (
+                {visualChecklist.map((item, idx) => (
                   <label
                     key={item}
                     className="flex items-start gap-2 text-xs text-[#C8CFD9] cursor-pointer"

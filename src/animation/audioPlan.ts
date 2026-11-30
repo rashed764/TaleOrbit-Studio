@@ -14,7 +14,19 @@ export type ProceduralGeneratorId =
   | 'whoosh_sweep'
   | 'title_impact'
   | 'pad_d_minor'
-  | 'pad_f_major';
+  | 'pad_f_major'
+  // 1919 Boston North End Molasses Flood generators
+  | 'harbor_winter_wind'
+  | 'cobble_street_ambience'
+  | 'wagon_wheels'
+  | 'tank_steel_groan'
+  | 'steel_rupture_blast'
+  | 'molasses_surge_roar'
+  | 'timber_steel_crash'
+  | 'viscous_struggle_foley'
+  | 'verdict_gavel_impact'
+  | 'somber_brass_drone'
+  | 'elegy_c_minor_pad';
 
 export interface AudioCue {
   id: string;
@@ -384,6 +396,7 @@ export function renderProceduralMixToPcm(
   startSec: number,
   durationSec: number,
   sampleRate = 44100,
+  isSpeakingFn: (timeSec: number) => boolean = isNarrationSpeakingAt,
 ): RenderedProceduralAudio {
   const frameCount = Math.max(1, Math.round(durationSec * sampleRate));
   const samplesLeft = new Float32Array(frameCount);
@@ -403,7 +416,7 @@ export function renderProceduralMixToPcm(
   const releaseCoeff = Math.exp(-1 / (0.22 * sampleRate));
   for (let i = 0; i < frameCount; i++) {
     const absTime = startSec + i / sampleRate;
-    const target = isNarrationSpeakingAt(absTime) ? 1 : 0;
+    const target = isSpeakingFn(absTime) ? 1 : 0;
     const coeff = target > smoothedSpeech ? attackCoeff : releaseCoeff;
     smoothedSpeech = target + (smoothedSpeech - target) * coeff;
     speechGate[i] = smoothedSpeech;
@@ -542,6 +555,98 @@ export function renderProceduralMixToPcm(
           sample = (s1 + s1b + s2 + s3 + s4) * 0.22;
           break;
         }
+        case 'harbor_winter_wind': {
+          lpState += 0.048 * (noiseSample - lpState);
+          const gust = 0.68 + 0.32 * Math.sin(absTime * 0.75 + 0.4);
+          const harborHorn =
+            absTime < 2.2
+              ? Math.sin(absTime * 2 * Math.PI * 110.0) * 0.09 * Math.sin((absTime / 2.2) * Math.PI)
+              : 0;
+          sample = lpState * gust * 1.38 + harborHorn;
+          break;
+        }
+        case 'cobble_street_ambience': {
+          lpState += 0.08 * (noiseSample - lpState);
+          const rumble = Math.sin(absTime * 2 * Math.PI * 58) * 0.07;
+          sample = lpState * 1.15 + rumble;
+          break;
+        }
+        case 'wagon_wheels': {
+          const hp = noiseSample - lpState;
+          lpState += 0.2 * (noiseSample - lpState);
+          bpState += 0.38 * (hp - bpState);
+          // Rhythmic wooden wheel clatter & hoof cadence on cobblestones (~3.6 Hz)
+          const cadence = Math.pow(0.5 + 0.5 * Math.sin(absTime * 2 * Math.PI * 3.6), 3.0);
+          const clack = ((i * 6131) % 521) < 6 ? 0.48 : 0;
+          sample = (bpState * 1.3 + clack * noiseSample) * (0.35 + 0.65 * cadence);
+          break;
+        }
+        case 'tank_steel_groan': {
+          lpState += 0.025 * (noiseSample - lpState);
+          const strain = Math.sin(absTime * 2 * Math.PI * 78) * 0.45;
+          const overtone = Math.sin(absTime * 2 * Math.PI * 156.8) * 0.22;
+          const rivetTick = ((i * 8291) % 3407) < 4 ? 0.55 : 0;
+          sample = (strain + overtone + lpState * 0.9 + rivetTick * noiseSample) * 0.72;
+          break;
+        }
+        case 'steel_rupture_blast': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const sweep = 135 * Math.exp(-dt * 3.2) + 38;
+          const boom = Math.sin(dt * 2 * Math.PI * sweep);
+          const metallicSnap = Math.sin(dt * 2 * Math.PI * 420) * Math.exp(-dt * 9.5) * 0.5;
+          lpState += 0.09 * (noiseSample - lpState);
+          sample = (boom * 0.75 + metallicSnap + lpState * 1.45) * Math.exp(-dt * 0.95);
+          break;
+        }
+        case 'molasses_surge_roar': {
+          lpState += 0.032 * (noiseSample - lpState);
+          const churn = Math.sin(absTime * 2 * Math.PI * 52) * 0.42;
+          const swell = 0.78 + 0.22 * Math.sin(absTime * 2.4);
+          sample = (lpState * 1.65 + churn) * swell * 0.85;
+          break;
+        }
+        case 'timber_steel_crash': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const burstWindow = Math.abs(Math.sin(dt * 2 * Math.PI * 0.55));
+          const hp = noiseSample - lpState;
+          lpState += 0.16 * (noiseSample - lpState);
+          bpState += 0.34 * (hp - bpState);
+          const girderPing = Math.sin(dt * 2 * Math.PI * 215) * Math.exp(-(dt % 1.8) * 3.5) * 0.35;
+          sample = (bpState * 1.55 + lpState * 0.9 + girderPing) * (0.45 + 0.55 * burstWindow);
+          break;
+        }
+        case 'viscous_struggle_foley': {
+          lpState += 0.065 * (noiseSample - lpState);
+          // Slow heavy wading steps every ~1.25s
+          const stepPhase = (absTime * 0.82) % 1;
+          const squelch = Math.exp(-stepPhase * 5.2);
+          const lowSquish = Math.sin(stepPhase * 2 * Math.PI * 95) * squelch * 0.38;
+          sample = (lpState * 1.35 * squelch + lowSquish) * 0.85;
+          break;
+        }
+        case 'verdict_gavel_impact': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const knock = Math.sin(dt * 2 * Math.PI * 112) * Math.exp(-dt * 6.5) * 0.85;
+          const woodRes = Math.sin(dt * 2 * Math.PI * 330) * Math.exp(-dt * 8.0) * 0.45;
+          sample = knock + woodRes;
+          break;
+        }
+        case 'somber_brass_drone': {
+          const s1 = Math.sin(absTime * 2 * Math.PI * 130.81); // C3
+          const s2 = Math.sin(absTime * 2 * Math.PI * 196.0) * 0.58; // G3
+          const s3 = Math.sin(absTime * 2 * Math.PI * 155.56) * 0.32; // Eb3
+          const s4 = Math.sin(absTime * 2 * Math.PI * 65.41) * 0.4; // C2
+          sample = (s1 + s2 + s3 + s4) * 0.24;
+          break;
+        }
+        case 'elegy_c_minor_pad': {
+          const s1 = Math.sin(absTime * 2 * Math.PI * 130.81); // C3
+          const s1b = Math.sin(absTime * 2 * Math.PI * 131.2) * 0.4;
+          const s2 = Math.sin(absTime * 2 * Math.PI * 196.0) * 0.62; // G3
+          const s3 = Math.sin(absTime * 2 * Math.PI * 261.63) * 0.34; // C4
+          sample = (s1 + s1b + s2 + s3) * 0.22;
+          break;
+        }
         default:
           sample = 0;
       }
@@ -629,6 +734,7 @@ export function buildAudioMixReport(
     includeAudio: boolean;
     narrationFileExists: boolean;
     renderedBed: RenderedProceduralAudio | null;
+    narrationSourcePath?: string;
   },
 ): AudioMixReport {
   const endSec = options.startSec + options.durationSec;
@@ -686,7 +792,7 @@ export function buildAudioMixReport(
     rangeStartSec: Number(options.startSec.toFixed(3)),
     rangeDurationSec: Number(options.durationSec.toFixed(3)),
     narrationIncluded: options.includeAudio && options.narrationFileExists,
-    narrationSourcePath: AUDIO_SRC,
+    narrationSourcePath: options.narrationSourcePath ?? AUDIO_SRC,
     proceduralBedIncluded: options.includeAudio && Boolean(options.renderedBed),
     peakProtectionLimiterDb: -1.0,
     plannedCueCount: reportEntries.length,

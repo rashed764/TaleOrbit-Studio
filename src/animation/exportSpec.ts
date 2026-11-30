@@ -85,32 +85,57 @@ export interface ExportResultMeta {
   };
 }
 
-export function buildExportRange(scope: ExportScope, sceneId: SceneId): ExportRange {
+export interface ExportProjectLike {
+  id?: string;
+  fps?: number;
+  scenes?: readonly { id: SceneId; startFrame: number; endFrame: number }[];
+  totalFrames?: number;
+}
+
+export function buildExportRange(
+  scope: ExportScope,
+  sceneId: SceneId,
+  project?: ExportProjectLike,
+): ExportRange {
+  const scenes = project?.scenes && project.scenes.length > 0 ? project.scenes : SCENES;
+  const totalFrames =
+    project?.totalFrames && project.totalFrames > 0 ? project.totalFrames : TOTAL_FRAMES;
+  const fps = project?.fps && project.fps > 0 ? project.fps : FPS;
+
   if (scope === 'scene') {
-    const scene = SCENES.find((s) => s.id === sceneId) ?? SCENES[0];
+    const scene = scenes.find((s) => s.id === sceneId) ?? scenes[0];
     const startFrame = Math.max(0, scene.startFrame);
-    const endFrame = Math.max(startFrame, Math.min(TOTAL_FRAMES - 1, scene.endFrame - 1));
+    const endFrame = Math.max(startFrame, Math.min(totalFrames - 1, scene.endFrame - 1));
     const frameCount = endFrame - startFrame + 1;
     return {
       startFrame,
       endFrame,
       frameCount,
-      startSec: startFrame / FPS,
-      durationSec: frameCount / FPS,
+      startSec: startFrame / fps,
+      durationSec: frameCount / fps,
     };
   }
   return {
     startFrame: 0,
-    endFrame: TOTAL_FRAMES - 1,
-    frameCount: TOTAL_FRAMES,
+    endFrame: totalFrames - 1,
+    frameCount: totalFrames,
     startSec: 0,
-    durationSec: TOTAL_FRAMES / FPS,
+    durationSec: totalFrames / fps,
   };
 }
 
-export function buildExportFilename(config: ExportConfig): string {
+export function buildExportFilename(config: ExportConfig, project?: ExportProjectLike): string {
   const preset = EXPORT_PRESETS[config.presetId];
   const resTag = `${preset.width}x${preset.height}`;
+  if (project?.id === 'molasses_1919') {
+    if (config.scope === 'scene') {
+      return `taleorbit_molasses1919_scene_${config.sceneId}_${resTag}_v2.mp4`;
+    }
+    if (config.presetId === 'master_1080') {
+      return 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT_v2.mp4';
+    }
+    return `The_Day_Boston_Drowned_in_Molasses_TALEORBIT_${resTag}_v2.mp4`;
+  }
   if (config.scope === 'scene') {
     return `taleorbit_scene_${config.sceneId}_${resTag}_v2.mp4`;
   }

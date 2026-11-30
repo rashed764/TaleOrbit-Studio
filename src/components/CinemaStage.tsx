@@ -9,6 +9,7 @@ import {
   type ActiveProjectDescriptor,
 } from '../animation/activeProject';
 import { AssetPipelineManager } from '../animation/assetPipeline';
+import { isNarrationSpeakingAt } from '../animation/audioPlan';
 import { renderCompositeFrame, renderOverlay2dLayer } from '../animation/compositor2d';
 import {
   EXPORT_PRESETS,
@@ -21,14 +22,34 @@ import {
 } from '../animation/exportSpec';
 import {
   buildAnalyticalBallisticSimulation,
+  buildAnalyticalMolassesDebris,
+  getOrBakeMolassesRapierSimulation,
   getOrBakeRapierSimulation,
 } from '../animation/physicsSim';
 import {
   DEFAULT_POSTPROCESSING_OVERRIDES,
+  SHOT_POST_PRESETS,
   createTaleorbitPostPipeline,
   type PostprocessingOverrides,
   type TaleorbitPostPipeline,
 } from '../animation/postprocessingPipeline';
+import { isMolassesNarrationSpeakingAt } from '../animation/projects/molasses1919/audioPlan';
+import { auditMolassesCameraClipping } from '../animation/projects/molasses1919/cameraChoreography';
+import { renderMolassesOverlay2dLayer } from '../animation/projects/molasses1919/compositor2d';
+import { runMolassesContinuityAudit } from '../animation/projects/molasses1919/continuity';
+import { MOLASSES_POST_PRESETS } from '../animation/projects/molasses1919/postprocessing';
+import { MOLASSES_ASSET_MANIFEST, MOLASSES_FACT_MAP } from '../animation/projects/molasses1919/provenance';
+import {
+  MOLASSES_SCENES,
+  MOLASSES_SUBTITLE_CUES,
+  evaluateMolassesTimeline,
+  type MolassesTimelineEvaluation,
+} from '../animation/projects/molasses1919/timeline';
+import {
+  buildMolassesWorld,
+  type MolassesWorldHandles,
+} from '../animation/projects/molasses1919/worldBuilder';
+import { validateProvenanceCompleteness } from '../animation/provenance';
 import { runPreflightQcAudit, type PreflightQcSummary } from '../animation/qcChecks';
 import {
   QUALITY_PROFILES,
@@ -39,14 +60,29 @@ import {
 } from '../animation/qualityProfiles';
 import { ProceduralSoundEngine } from '../animation/soundDesign';
 import {
-  AUDIO_SRC,
   FPS,
-  TOTAL_FRAMES,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
   evaluateTimeline,
+  type TimelineEvaluation,
 } from '../animation/timeline';
 import { buildTaleorbitWorld, type WorldHandles } from '../animation/worldBuilder';
+
+type AnyWorldHandles = WorldHandles | MolassesWorldHandles;
+
+function buildProjectPreflightQc(isMolasses: boolean, scene: THREE.Scene): PreflightQcSummary {
+  if (!isMolasses) return runPreflightQcAudit(scene);
+  return runPreflightQcAudit(scene, {
+    continuity: runMolassesContinuityAudit(MOLASSES_SCENES),
+    cameraClipping: auditMolassesCameraClipping(),
+    provenanceOk: validateProvenanceCompleteness(
+      MOLASSES_SCENES,
+      MOLASSES_SUBTITLE_CUES,
+      MOLASSES_FACT_MAP,
+    ).ok,
+    assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
+  });
+}
 
 export interface ExportProgress {
   pct: number;
@@ -120,6 +156,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
     const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
     const projectIsEmpty = project.isEmpty || project.totalFrames <= 0;
     const projectTotalFrames = project.totalFrames;
+    const isMolasses = project.id === 'molasses_1919';
+    const evalFrame = (f: number) =>
+      isMolasses ? evaluateMolassesTimeline(f) : evaluateTimeline(f);
 
     const stateRef = useRef({
       frame: initialFrame,
@@ -155,7 +194,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       renderer: THREE.WebGLRenderer;
       webglCanvas: HTMLCanvasElement;
       overlayCtx: CanvasRenderingContext2D;
-      world: WorldHandles;
+      world: AnyWorldHandles;
       postPipeline: TaleorbitPostPipeline;
       requestRender: (frameOverride?: number) => void;
       tickPlayback: () => void;
@@ -177,6 +216,11 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       if (!webglCanvas || !overlayCanvas) return;
       const overlayCtx = overlayCanvas.getContext('2d');
       if (!overlayCtx) return;
+
+      let frameId = 0;
+      let renderBusy = false;
+      let renderDirty = false;
+      let disposed = false;
 
       const probe = detectSoftwareGl();
       const isSoftwareGl = probe.isSoftware;
@@ -204,9 +248,11 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
       const assetManager = new AssetPipelineManager();
       let envTex: THREE.Texture | null = null;
-      const world = projectIsEmpty
+      const world: AnyWorldHandles = projectIsEmpty
         ? buildEmptyStageWorld()
-        : buildTaleorbitWorld(renderer, isSoftwareGl);
+        : isMolasses
+          ? buildMolassesWorld(renderer, isSoftwareGl)
+          : buildTaleorbitWorld(renderer, isSoftwareGl);
 
       if (!projectIsEmpty) {
         void assetManager.createEnvironmentMap(renderer).then(({ texture }) => {
@@ -223,6 +269,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       const postPipeline = createTaleorbitPostPipeline(renderer, world.scene, world.camera, {
         bloomObjects: world.bloomObjects,
         toneMappingExposure: QUALITY_PROFILES.preview_fast.toneMappingExposure,
+        postPresets: isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS,
       });
       postPipeline.setSize(previewDims.width, previewDims.height);
 
@@ -230,26 +277,27 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         renderer.compile(world.scene, world.camera);
       }
 
-      // Asynchronously bake deterministic Rapier WASM volcanic ejecta only when story project is active
+      // Asynchronously bake deterministic Rapier WASM debris/ejecta only when story project is active
       if (!projectIsEmpty) {
-        void getOrBakeRapierSimulation()
+        const bakePromise = isMolasses
+          ? getOrBakeMolassesRapierSimulation()
+          : getOrBakeRapierSimulation();
+        void bakePromise
           .then((baked) => {
             if (disposed) return;
             world.setPhysicsSimulation(baked);
             requestRender();
           })
           .catch(() => {
-            // Keep synchronous analytical ballistic simulation on fallback
+            // Keep synchronous analytical fallback
           });
       }
 
-      const soundEngine = new ProceduralSoundEngine();
+      const soundEngine = new ProceduralSoundEngine(
+        project.audioCues,
+        isMolasses ? isMolassesNarrationSpeakingAt : isNarrationSpeakingAt,
+      );
       soundEngineRef.current = soundEngine;
-
-      let frameId = 0;
-      let renderBusy = false;
-      let renderDirty = false;
-      let disposed = false;
 
       const drawFrame = (f: number) => {
         if (projectIsEmpty) {
@@ -259,26 +307,45 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           overlayCtx.clearRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
           return;
         }
-        const ev = evaluateTimeline(f);
-        world.updateForEvaluation(ev);
         const fxActive = stateRef.current.enablePostprocessing;
         const overrides: PostprocessingOverrides = {
           ...DEFAULT_POSTPROCESSING_OVERRIDES,
           enabled: fxActive,
         };
-        postPipeline.renderFrame(
-          ev,
-          overrides,
-          world.dofTargetWorld,
-          world.cameraLens.focusRange,
-          world.cameraLens.bokehScale,
-        );
-        renderOverlay2dLayer(overlayCtx, world, ev, {
-          showSubtitles: stateRef.current.showSubtitles,
-          showLabels: stateRef.current.showLabels,
-          skipVignette: fxActive,
-        });
-        soundEngine.update(ev, stateRef.current.playing);
+        if (isMolasses) {
+          const ev = evaluateMolassesTimeline(f);
+          (world as MolassesWorldHandles).updateForEvaluation(ev);
+          postPipeline.renderFrame(
+            ev,
+            overrides,
+            world.dofTargetWorld,
+            world.cameraLens.focusRange,
+            world.cameraLens.bokehScale,
+          );
+          renderMolassesOverlay2dLayer(overlayCtx, world as MolassesWorldHandles, ev, {
+            showSubtitles: stateRef.current.showSubtitles,
+            showLabels: stateRef.current.showLabels,
+            skipVignette: fxActive,
+          });
+          soundEngine.update(ev, stateRef.current.playing);
+        } else {
+          const ev = evaluateTimeline(f);
+          (world as WorldHandles).updateForEvaluation(ev);
+          postPipeline.renderFrame(
+            ev,
+            overrides,
+            world.dofTargetWorld,
+            world.cameraLens.focusRange,
+            world.cameraLens.bokehScale,
+          );
+          renderOverlay2dLayer(overlayCtx, world as WorldHandles, ev, {
+            showSubtitles: stateRef.current.showSubtitles,
+            showLabels: stateRef.current.showLabels,
+            skipVignette: fxActive,
+          });
+          soundEngine.update(ev, stateRef.current.playing);
+        }
+        overlayCanvas.dataset.renderedFrame = String(Math.floor(f));
       };
 
       const afterDraw = (cb: () => void) => {
@@ -351,7 +418,10 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           currentSec = audioEl.currentTime;
         }
 
-        const nextFrame = Math.min(TOTAL_FRAMES - 1, Math.max(0, Math.floor(currentSec * FPS)));
+        const nextFrame = Math.min(
+          Math.max(0, projectTotalFrames - 1),
+          Math.max(0, Math.floor(currentSec * FPS)),
+        );
         stateRef.current.frame = nextFrame;
         drawFrame(nextFrame);
 
@@ -360,11 +430,11 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           callbacksRef.current.onFrameChange(nextFrame);
         }
 
-        if (nextFrame >= TOTAL_FRAMES - 1) {
+        if (nextFrame >= projectTotalFrames - 1) {
           stateRef.current.playing = false;
           audioEl?.pause();
           callbacksRef.current.onPlayStateChange(false);
-          soundEngine.update(evaluateTimeline(nextFrame), false);
+          soundEngine.update(evalFrame(nextFrame), false);
           return;
         }
 
@@ -470,7 +540,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           stateRef.current.playing = false;
           audioEl?.pause();
           callbacksRef.current.onPlayStateChange(false);
-          soundEngineRef.current?.update(evaluateTimeline(stateRef.current.frame), false);
+          soundEngineRef.current?.update(evalFrame(stateRef.current.frame), false);
           eng.requestRender();
         }
       },
@@ -478,7 +548,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       getPreflightQc(): PreflightQcSummary | null {
         const eng = engineRef.current;
         if (!eng) return null;
-        return runPreflightQcAudit(eng.world.scene);
+        return buildProjectPreflightQc(isMolasses, eng.world.scene);
       },
 
       clearRenderSessionMedia() {
@@ -517,21 +587,38 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         eng.renderer.setSize(VIDEO_WIDTH, VIDEO_HEIGHT, false);
         eng.postPipeline.setSize(VIDEO_WIDTH, VIDEO_HEIGHT);
 
-        const ev = evaluateTimeline(stateRef.current.frame);
-        eng.world.updateForEvaluation(ev);
         const fxActive = stateRef.current.enablePostprocessing;
-        eng.postPipeline.renderFrame(
-          ev,
-          { ...DEFAULT_POSTPROCESSING_OVERRIDES, enabled: fxActive },
-          eng.world.dofTargetWorld,
-          eng.world.cameraLens.focusRange,
-          eng.world.cameraLens.bokehScale,
-        );
-        renderOverlay2dLayer(eng.overlayCtx, eng.world, ev, {
-          showSubtitles: stateRef.current.showSubtitles,
-          showLabels: stateRef.current.showLabels,
-          skipVignette: fxActive,
-        });
+        if (isMolasses) {
+          const ev = evaluateMolassesTimeline(stateRef.current.frame);
+          (eng.world as MolassesWorldHandles).updateForEvaluation(ev);
+          eng.postPipeline.renderFrame(
+            ev,
+            { ...DEFAULT_POSTPROCESSING_OVERRIDES, enabled: fxActive },
+            eng.world.dofTargetWorld,
+            eng.world.cameraLens.focusRange,
+            eng.world.cameraLens.bokehScale,
+          );
+          renderMolassesOverlay2dLayer(eng.overlayCtx, eng.world as MolassesWorldHandles, ev, {
+            showSubtitles: stateRef.current.showSubtitles,
+            showLabels: stateRef.current.showLabels,
+            skipVignette: fxActive,
+          });
+        } else {
+          const ev = evaluateTimeline(stateRef.current.frame);
+          (eng.world as WorldHandles).updateForEvaluation(ev);
+          eng.postPipeline.renderFrame(
+            ev,
+            { ...DEFAULT_POSTPROCESSING_OVERRIDES, enabled: fxActive },
+            eng.world.dofTargetWorld,
+            eng.world.cameraLens.focusRange,
+            eng.world.cameraLens.bokehScale,
+          );
+          renderOverlay2dLayer(eng.overlayCtx, eng.world as WorldHandles, ev, {
+            showSubtitles: stateRef.current.showSubtitles,
+            showLabels: stateRef.current.showLabels,
+            skipVignette: fxActive,
+          });
+        }
         renderCompositeFrame(exportCtx, eng.webglCanvas, overlayCanvas);
 
         const dataUrl = exportCanvas.toDataURL('image/png');
@@ -554,8 +641,8 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         if (!eng || !overlayCanvas) throw new Error('Renderer not initialized');
 
         const preset = EXPORT_PRESETS[config.presetId];
-        const range = buildExportRange(config.scope, config.sceneId);
-        const filename = buildExportFilename(config);
+        const range = buildExportRange(config.scope, config.sceneId, project);
+        const filename = buildExportFilename(config, project);
         const fxEnabled = config.enablePostprocessing !== false;
         const useRapier = config.enableRapierPhysics !== false;
 
@@ -586,18 +673,30 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         const { texture: exportEnvTex } = await exportAssetManager.createEnvironmentMap(exportRenderer);
 
         // Always build export world with full shadows enabled (isSoftwareGl=false)
-        const exportWorld = buildTaleorbitWorld(exportRenderer, false);
+        const exportWorld: AnyWorldHandles = isMolasses
+          ? buildMolassesWorld(exportRenderer, false)
+          : buildTaleorbitWorld(exportRenderer, false);
         exportWorld.scene.environment = exportEnvTex;
 
         if (useRapier) {
           try {
-            const baked = await getOrBakeRapierSimulation();
+            const baked = isMolasses
+              ? await getOrBakeMolassesRapierSimulation()
+              : await getOrBakeRapierSimulation();
             exportWorld.setPhysicsSimulation(baked);
           } catch {
-            exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
+            exportWorld.setPhysicsSimulation(
+              isMolasses
+                ? buildAnalyticalMolassesDebris()
+                : buildAnalyticalBallisticSimulation(),
+            );
           }
         } else {
-          exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
+          exportWorld.setPhysicsSimulation(
+            isMolasses
+              ? buildAnalyticalMolassesDebris()
+              : buildAnalyticalBallisticSimulation(),
+          );
         }
 
         const exportPostPipeline = createTaleorbitPostPipeline(
@@ -607,6 +706,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           {
             bloomObjects: exportWorld.bloomObjects,
             toneMappingExposure: finalProfile.toneMappingExposure,
+            postPresets: isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS,
           },
         );
         exportPostPipeline.setSize(preset.width, preset.height);
@@ -615,9 +715,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           ...DEFAULT_POSTPROCESSING_OVERRIDES,
           enabled: fxEnabled,
         };
-        const sampleEv = evaluateTimeline(range.startFrame);
+        const sampleEv = evalFrame(range.startFrame);
         const activeEffects = exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
-        const preflightQc = runPreflightQcAudit(exportWorld.scene);
+        const preflightQc = buildProjectPreflightQc(isMolasses, exportWorld.scene);
 
         const rendererDiagnostics: RendererDiagnostics = buildFinalExportDiagnostics({
           renderer: exportRenderer,
@@ -654,11 +754,12 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             headers: { 'Content-Type': 'application/json' },
             signal,
             body: JSON.stringify({
+              projectId: project.id,
               startFrame: range.startFrame,
               endFrame: range.endFrame,
               width: preset.width,
               height: preset.height,
-              fps: FPS,
+              fps: project.fps,
               crf: preset.crf,
               includeAudio: config.includeAudio,
               filename,
@@ -694,20 +795,42 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           for (let seq = 0; seq < range.frameCount; seq++) {
             if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
             const absFrame = range.startFrame + seq;
-            const ev = evaluateTimeline(absFrame);
-            exportWorld.updateForEvaluation(ev);
-            exportPostPipeline.renderFrame(
-              ev,
-              fxOverrides,
-              exportWorld.dofTargetWorld,
-              exportWorld.cameraLens.focusRange,
-              exportWorld.cameraLens.bokehScale,
-            );
-            renderOverlay2dLayer(eng.overlayCtx, exportWorld, ev, {
-              showSubtitles: config.includeSubtitles,
-              showLabels: config.includeLabels,
-              skipVignette: fxEnabled,
-            });
+            if (isMolasses) {
+              const ev = evaluateMolassesTimeline(absFrame);
+              (exportWorld as MolassesWorldHandles).updateForEvaluation(ev);
+              exportPostPipeline.renderFrame(
+                ev,
+                fxOverrides,
+                exportWorld.dofTargetWorld,
+                exportWorld.cameraLens.focusRange,
+                exportWorld.cameraLens.bokehScale,
+              );
+              renderMolassesOverlay2dLayer(
+                eng.overlayCtx,
+                exportWorld as MolassesWorldHandles,
+                ev,
+                {
+                  showSubtitles: config.includeSubtitles,
+                  showLabels: config.includeLabels,
+                  skipVignette: fxEnabled,
+                },
+              );
+            } else {
+              const ev = evaluateTimeline(absFrame);
+              (exportWorld as WorldHandles).updateForEvaluation(ev);
+              exportPostPipeline.renderFrame(
+                ev,
+                fxOverrides,
+                exportWorld.dofTargetWorld,
+                exportWorld.cameraLens.focusRange,
+                exportWorld.cameraLens.bokehScale,
+              );
+              renderOverlay2dLayer(eng.overlayCtx, exportWorld as WorldHandles, ev, {
+                showSubtitles: config.includeSubtitles,
+                showLabels: config.includeLabels,
+                skipVignette: fxEnabled,
+              });
+            }
             renderCompositeFrame(
               exportCtx,
               exportWebglCanvas,
@@ -767,7 +890,8 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             headers: { 'Content-Type': 'application/json' },
             signal,
             body: JSON.stringify({
-              fps: FPS,
+              projectId: project.id,
+              fps: project.fps,
               rendererDiagnostics,
               preflightQc,
             }),
@@ -881,7 +1005,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
                   stateRef.current.playing = false;
                   audioEl?.pause();
                   callbacksRef.current.onPlayStateChange(false);
-                  soundEngineRef.current?.update(evaluateTimeline(stateRef.current.frame), false);
+                  soundEngineRef.current?.update(evalFrame(stateRef.current.frame), false);
                   eng.requestRender();
                 }
               }}

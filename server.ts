@@ -6,14 +6,39 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createServer as createViteServer } from 'vite';
 import {
+  ACTIVE_PROJECT_ID,
+  type StudioProjectId,
+} from './src/animation/activeProject';
+import {
   CANONICAL_AUDIO_CUES,
   buildAudioMixReport,
   encodeStereoWav,
+  isNarrationSpeakingAt,
   renderProceduralMixToPcm,
+  type AudioCue,
 } from './src/animation/audioPlan';
-import { runContinuityAudit } from './src/animation/continuity';
+import { runContinuityAudit, type ContinuityAuditReport } from './src/animation/continuity';
 import { unpackFrameBatch } from './src/animation/exportSpec';
 import { validateMp4ResponsePayload } from './src/animation/mp4Validation';
+import {
+  MOLASSES_AUDIO_CUES,
+  isMolassesNarrationSpeakingAt,
+} from './src/animation/projects/molasses1919/audioPlan';
+import { runMolassesContinuityAudit } from './src/animation/projects/molasses1919/continuity';
+import {
+  MOLASSES_ASSET_MANIFEST,
+  MOLASSES_FACT_MAP,
+  buildMolassesAssetManifestJson,
+  formatMolassesFactMapMarkdown,
+} from './src/animation/projects/molasses1919/provenance';
+import { formatMolassesDesignDecisionsMarkdown } from './src/animation/projects/molasses1919/shotDesign';
+import {
+  MOLASSES_DURATION_SEC,
+  MOLASSES_FPS,
+  MOLASSES_SCENES,
+  MOLASSES_TOTAL_FRAMES,
+  generateMolassesTimelineMarkdown,
+} from './src/animation/projects/molasses1919/timeline';
 import {
   ASSET_MANIFEST,
   FACT_MAP,
@@ -23,17 +48,95 @@ import {
 import type { PreflightQcSummary } from './src/animation/qcChecks';
 import type { RendererDiagnostics } from './src/animation/qualityProfiles';
 import { formatDesignDecisionsMarkdown } from './src/animation/shotDesign';
-import { DURATION_SEC, FPS, SCENES, TOTAL_FRAMES, generateTimelineMarkdown } from './src/animation/timeline';
+import {
+  ProjectFileWriter,
+  createProjectWriteRouter,
+} from './src/animation/projectFileWriter';
+import {
+  DURATION_SEC,
+  FPS,
+  SCENES,
+  TOTAL_FRAMES,
+  generateTimelineMarkdown,
+  type SceneDefinition,
+} from './src/animation/timeline';
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3000);
-const AUDIO_REL =
+const SUMMER_AUDIO_REL =
   'public/assets/aistudio/ElevenLabs_2026-11-29T14_26_16_Mark_-_Natural_Conversations_pvc_s50_sim75_v4_46c72851.mp3';
+const MOLASSES_AUDIO_REL =
+  'public/assets/aistudio/ElevenLabs_2026-11-29T17_26_53_Mark_-_Natural_Conversations_pvc_s50_sim75_v4_0802db26.mp3';
 
 const SESSION_RE = /^[a-zA-Z0-9_-]{8,48}$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_.-]{4,100}$/;
 
+interface ServerProjectConfig {
+  projectId: Exclude<StudioProjectId, 'empty_shell'>;
+  projectTitle: string;
+  audioRel: string;
+  totalFrames: number;
+  fps: number;
+  durationSec: number;
+  scenes: SceneDefinition[];
+  audioCues: AudioCue[];
+  isSpeakingFn: (timeSec: number) => boolean;
+  defaultFilename: string;
+  runContinuity: () => ContinuityAuditReport;
+  factMapMd: () => string;
+  assetManifestJson: () => string;
+  designDecisionsMd: () => string;
+  timelineMd: () => string;
+}
+
+function resolveServerProjectConfig(rawProjectId?: string | null): ServerProjectConfig {
+  const fallback: Exclude<StudioProjectId, 'empty_shell'> =
+    ACTIVE_PROJECT_ID === 'empty_shell' ? 'summer_1816' : ACTIVE_PROJECT_ID;
+  const resolved = rawProjectId === 'summer_1816' || rawProjectId === 'molasses_1919'
+    ? rawProjectId
+    : fallback;
+
+  if (resolved === 'molasses_1919') {
+    return {
+      projectId: 'molasses_1919',
+      projectTitle: 'TALEORBIT — The Day Boston Drowned in Molasses',
+      audioRel: MOLASSES_AUDIO_REL,
+      totalFrames: MOLASSES_TOTAL_FRAMES,
+      fps: MOLASSES_FPS,
+      durationSec: MOLASSES_DURATION_SEC,
+      scenes: MOLASSES_SCENES,
+      audioCues: MOLASSES_AUDIO_CUES,
+      isSpeakingFn: isMolassesNarrationSpeakingAt,
+      defaultFilename: 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT_v2.mp4',
+      runContinuity: () => runMolassesContinuityAudit(MOLASSES_SCENES),
+      factMapMd: () => formatMolassesFactMapMarkdown(MOLASSES_FACT_MAP),
+      assetManifestJson: () => buildMolassesAssetManifestJson(MOLASSES_ASSET_MANIFEST),
+      designDecisionsMd: () => formatMolassesDesignDecisionsMarkdown(),
+      timelineMd: () => generateMolassesTimelineMarkdown(),
+    };
+  }
+
+  return {
+    projectId: 'summer_1816',
+    projectTitle: 'TALEORBIT — The Summer That Never Came',
+    audioRel: SUMMER_AUDIO_REL,
+    totalFrames: TOTAL_FRAMES,
+    fps: FPS,
+    durationSec: DURATION_SEC,
+    scenes: SCENES,
+    audioCues: CANONICAL_AUDIO_CUES,
+    isSpeakingFn: isNarrationSpeakingAt,
+    defaultFilename: 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4',
+    runContinuity: () => runContinuityAudit(),
+    factMapMd: () => formatFactMapMarkdown(FACT_MAP),
+    assetManifestJson: () => buildAssetManifestJson(ASSET_MANIFEST),
+    designDecisionsMd: () => formatDesignDecisionsMarkdown(),
+    timelineMd: () => generateTimelineMarkdown(),
+  };
+}
+
 interface SessionMeta {
+  projectId?: StudioProjectId;
   startFrame: number;
   endFrame: number;
   frameCount: number;
@@ -114,7 +217,12 @@ function removeFrameJpegs(dir: string): void {
   }
 }
 
-async function runQcProbes(outputMp4: string, frameCount: number, dir: string) {
+async function runQcProbes(
+  outputMp4: string,
+  frameCount: number,
+  dir: string,
+  proj: ServerProjectConfig,
+) {
   const { stdout: probeOut } = await execFileAsync(
     'ffprobe',
     ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', outputMp4],
@@ -155,11 +263,11 @@ async function runQcProbes(outputMp4: string, frameCount: number, dir: string) {
 
   // Generate real contact sheet PNG from final MP4 covering all 11 scenes when full film
   const contactSheetPath = path.join(dir, 'contact_sheet.png');
-  const isFullFilm = frameCount >= TOTAL_FRAMES;
+  const isFullFilm = frameCount >= proj.totalFrames;
   const contactSelectExpr = isFullFilm
     ? [
-        ...SCENES.map((s) => Math.floor((s.startFrame + s.endFrame) / 2)),
-        Math.min(TOTAL_FRAMES - 1, TOTAL_FRAMES - 45),
+        ...proj.scenes.map((s) => Math.floor((s.startFrame + s.endFrame) / 2)),
+        Math.min(proj.totalFrames - 1, proj.totalFrames - 45),
       ]
         .sort((a, b) => a - b)
         .map((f) => `eq(n\\,${f})`)
@@ -210,25 +318,30 @@ async function startServer(): Promise<void> {
     try {
       cleanupStaleSessions();
       const body = (req.body ?? {}) as Partial<SessionMeta>;
+      const proj = resolveServerProjectConfig(body.projectId);
       const startFrame = Math.max(0, Math.floor(Number(body.startFrame ?? 0)));
       const endFrame = Math.max(
         startFrame,
-        Math.min(TOTAL_FRAMES - 1, Math.floor(Number(body.endFrame ?? TOTAL_FRAMES - 1))),
+        Math.min(
+          proj.totalFrames - 1,
+          Math.floor(Number(body.endFrame ?? proj.totalFrames - 1)),
+        ),
       );
       const frameCount = endFrame - startFrame + 1;
       const width = Number(body.width) === 720 ? 720 : 1080;
       const height = width === 720 ? 1280 : 1920;
-      const fps = FPS;
+      const fps = proj.fps;
       const crf = Math.max(14, Math.min(28, Math.floor(Number(body.crf ?? 18))));
       const includeAudio = body.includeAudio !== false;
-      const rawName = String(body.filename || 'taleorbit_export.mp4');
-      const filename = SAFE_FILENAME_RE.test(rawName) ? rawName : 'taleorbit_export.mp4';
+      const rawName = String(body.filename || proj.defaultFilename);
+      const filename = SAFE_FILENAME_RE.test(rawName) ? rawName : proj.defaultFilename;
 
       const sessionId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
       const dir = getSessionDir(sessionId);
       fs.mkdirSync(dir, { recursive: true });
 
       const meta: SessionMeta = {
+        projectId: proj.projectId,
         startFrame,
         endFrame,
         frameCount,
@@ -265,6 +378,13 @@ async function startServer(): Promise<void> {
           return;
         }
 
+        const metaPath = path.join(dir, 'meta.json');
+        const meta = fs.existsSync(metaPath)
+          ? (JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<SessionMeta>)
+          : null;
+        const proj = resolveServerProjectConfig(meta?.projectId);
+        const maxFrameBound = Math.max(meta?.frameCount ?? proj.totalFrames, proj.totalFrames);
+
         const frames = unpackFrameBatch(
           new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
         );
@@ -272,7 +392,7 @@ async function startServer(): Promise<void> {
           if (
             !Number.isInteger(item.seqIndex) ||
             item.seqIndex < 0 ||
-            item.seqIndex >= TOTAL_FRAMES
+            item.seqIndex >= maxFrameBound
           ) {
             res.status(400).json({ error: 'Invalid frame sequence index in batch' });
             return;
@@ -301,20 +421,24 @@ async function startServer(): Promise<void> {
       }
 
       const metaPath = path.join(dir, 'meta.json');
+      const fallbackProj = resolveServerProjectConfig(req.body?.projectId);
       const meta: SessionMeta = fs.existsSync(metaPath)
         ? (JSON.parse(fs.readFileSync(metaPath, 'utf8')) as SessionMeta)
         : {
+            projectId: fallbackProj.projectId,
             startFrame: 0,
-            endFrame: TOTAL_FRAMES - 1,
-            frameCount: TOTAL_FRAMES,
+            endFrame: fallbackProj.totalFrames - 1,
+            frameCount: fallbackProj.totalFrames,
             width: 1080,
             height: 1920,
-            fps: Number(req.body?.fps) || FPS,
+            fps: Number(req.body?.fps) || fallbackProj.fps,
             crf: 18,
             includeAudio: true,
-            filename: 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4',
+            filename: fallbackProj.defaultFilename,
             createdAt: Date.now(),
           };
+      const proj = resolveServerProjectConfig(meta.projectId ?? req.body?.projectId);
+      meta.projectId = proj.projectId;
       if (req.body?.rendererDiagnostics) {
         meta.rendererDiagnostics = req.body.rendererDiagnostics as RendererDiagnostics;
       }
@@ -329,7 +453,7 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const audioPath = path.resolve(process.cwd(), AUDIO_REL);
+      const audioPath = path.resolve(process.cwd(), proj.audioRel);
       const narrationExists = fs.existsSync(audioPath);
       const startSec = meta.startFrame / meta.fps;
       const durationSec = meta.frameCount / meta.fps;
@@ -354,14 +478,21 @@ async function startServer(): Promise<void> {
       }
 
       const renderedBed = meta.includeAudio
-        ? renderProceduralMixToPcm(CANONICAL_AUDIO_CUES, startSec, durationSec, 44100)
+        ? renderProceduralMixToPcm(
+            proj.audioCues,
+            startSec,
+            durationSec,
+            44100,
+            proj.isSpeakingFn,
+          )
         : null;
-      const audioMixReport = buildAudioMixReport(CANONICAL_AUDIO_CUES, {
+      const audioMixReport = buildAudioMixReport(proj.audioCues, {
         startSec,
         durationSec,
         includeAudio: meta.includeAudio,
         narrationFileExists: narrationExists,
         renderedBed,
+        narrationSourcePath: proj.audioRel,
       });
       fs.writeFileSync(
         path.join(dir, 'audio_mix_report.json'),
@@ -392,7 +523,7 @@ async function startServer(): Promise<void> {
       ];
 
       if (meta.includeAudio && renderedBed) {
-        if (startSec > 0 || meta.frameCount < TOTAL_FRAMES) {
+        if (startSec > 0 || meta.frameCount < proj.totalFrames) {
           args.push('-ss', startSec.toFixed(3), '-t', durationSec.toFixed(3));
         }
         args.push('-i', audioPath);
@@ -485,14 +616,14 @@ async function startServer(): Promise<void> {
 
       const outputSha256 = sha256File(outputMp4);
       const narrationSha256 = narrationExists ? sha256File(audioPath) : null;
-      const qcProbes = await runQcProbes(outputMp4, meta.frameCount, dir);
-      const continuityAudit = runContinuityAudit();
+      const qcProbes = await runQcProbes(outputMp4, meta.frameCount, dir, proj);
+      const continuityAudit = proj.runContinuity();
 
       // Persist project provenance, timeline, and QC artifacts alongside render_manifest.json
-      const factMapMd = formatFactMapMarkdown(FACT_MAP);
-      const assetManifestJson = buildAssetManifestJson(ASSET_MANIFEST);
-      const designDecisionsMd = formatDesignDecisionsMarkdown();
-      const timelineMd = generateTimelineMarkdown();
+      const factMapMd = proj.factMapMd();
+      const assetManifestJson = proj.assetManifestJson();
+      const designDecisionsMd = proj.designDecisionsMd();
+      const timelineMd = proj.timelineMd();
 
       fs.writeFileSync(path.join(dir, 'fact_map.md'), factMapMd);
       fs.writeFileSync(path.join(dir, 'asset_manifest.json'), assetManifestJson);
@@ -504,14 +635,15 @@ async function startServer(): Promise<void> {
       );
 
       const renderManifest = {
-        project: 'TALEORBIT — The Summer That Never Came',
+        project: proj.projectTitle,
+        projectId: proj.projectId,
         sessionId,
         generatedAt: new Date().toISOString(),
         timelineHash: sha256Text(timelineMd),
         narrationFile: {
-          path: AUDIO_REL,
+          path: proj.audioRel,
           sha256: narrationSha256,
-          durationSec: DURATION_SEC,
+          durationSec: proj.durationSec,
         },
         output: {
           filename: meta.filename,
@@ -542,7 +674,7 @@ async function startServer(): Promise<void> {
       );
 
       // Persist verified full-film deliverables to ./renders for direct inspection & user delivery
-      if (meta.frameCount === TOTAL_FRAMES) {
+      if (meta.frameCount === proj.totalFrames) {
         const rendersDir = path.resolve(process.cwd(), 'renders');
         fs.mkdirSync(rendersDir, { recursive: true });
         fs.copyFileSync(outputMp4, path.join(rendersDir, meta.filename));
@@ -696,6 +828,9 @@ async function startServer(): Promise<void> {
         return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
       };
 
+      const metaJson = readJson('meta.json') as Partial<SessionMeta> | null;
+      const proj = resolveServerProjectConfig(metaJson?.projectId);
+
       const bundle = {
         exportedAt: new Date().toISOString(),
         sessionId: req.params.sessionId,
@@ -704,10 +839,10 @@ async function startServer(): Promise<void> {
         audioMixReport: readJson('audio_mix_report.json'),
         qcReport: readJson('qc_report.json'),
         assetManifest: readJson('asset_manifest.json'),
-        factMapMarkdown: readText('fact_map.md') ?? formatFactMapMarkdown(FACT_MAP),
+        factMapMarkdown: readText('fact_map.md') ?? proj.factMapMd(),
         designDecisionsMarkdown:
-          readText('design_decisions.md') ?? formatDesignDecisionsMarkdown(),
-        timelineMarkdown: readText('timeline.md') ?? generateTimelineMarkdown(),
+          readText('design_decisions.md') ?? proj.designDecisionsMd(),
+        timelineMarkdown: readText('timeline.md') ?? proj.timelineMd(),
       };
 
       res.setHeader('Content-Type', 'application/json');
@@ -732,6 +867,9 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: (err as Error).message });
     }
   });
+
+  const projectFileWriter = new ProjectFileWriter(process.cwd());
+  app.use('/api/project', createProjectWriteRouter(projectFileWriter));
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

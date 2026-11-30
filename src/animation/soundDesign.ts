@@ -16,6 +16,16 @@ export class ProceduralSoundEngine {
   private padOsc2: OscillatorNode | null = null;
   private muted = false;
   private started = false;
+  private readonly cues: AudioCue[];
+  private readonly isSpeakingFn: (timeSec: number) => boolean;
+
+  constructor(
+    cues: AudioCue[] = CANONICAL_AUDIO_CUES,
+    isSpeakingFn: (timeSec: number) => boolean = isNarrationSpeakingAt,
+  ) {
+    this.cues = cues;
+    this.isSpeakingFn = isSpeakingFn;
+  }
 
   public initAndResume(): void {
     if (this.started) {
@@ -75,10 +85,10 @@ export class ProceduralSoundEngine {
     this.windGain = windGain;
     this.airGain = airGain;
 
-    // Low volcanic rumble oscillator
+    // Low volcanic/industrial rumble oscillator
     const rumbleOsc = ctx.createOscillator();
     rumbleOsc.type = 'triangle';
-    rumbleOsc.frequency.value = 44;
+    rumbleOsc.frequency.value = 48;
     const rumbleGain = ctx.createGain();
     rumbleGain.gain.value = 0;
     rumbleOsc.connect(rumbleGain);
@@ -118,7 +128,7 @@ export class ProceduralSoundEngine {
     }
   }
 
-  public update(ev: TimelineEvaluation, isPlaying: boolean): void {
+  public update(ev: Pick<TimelineEvaluation, 'timeSec'>, isPlaying: boolean): void {
     if (
       !this.ctx ||
       !this.windGain ||
@@ -140,15 +150,15 @@ export class ProceduralSoundEngine {
       return;
     }
 
-    const speaking = isNarrationSpeakingAt(ev.timeSec);
+    const speaking = this.isSpeakingFn(ev.timeSec);
     let windSum = 0;
     let rumbleSum = 0;
     let airSum = 0;
     let padSum = 0;
-    let useFMajor = false;
+    let padMode: 'd_minor' | 'f_major' | 'c_minor' = 'd_minor';
 
-    for (let i = 0; i < CANONICAL_AUDIO_CUES.length; i++) {
-      const cue: AudioCue = CANONICAL_AUDIO_CUES[i];
+    for (let i = 0; i < this.cues.length; i++) {
+      const cue: AudioCue = this.cues[i];
       if (cue.sourceKind !== 'PROCEDURAL') continue;
       const env = computeCueEnvelope(cue, ev.timeSec);
       if (env <= 0) continue;
@@ -160,22 +170,46 @@ export class ProceduralSoundEngine {
         cue.generator === 'seed_rustle' ||
         cue.generator === 'cold_wind' ||
         cue.generator === 'rain_patter' ||
-        cue.generator === 'whoosh_sweep'
+        cue.generator === 'whoosh_sweep' ||
+        cue.generator === 'harbor_winter_wind' ||
+        cue.generator === 'cobble_street_ambience' ||
+        cue.generator === 'wagon_wheels' ||
+        cue.generator === 'viscous_struggle_foley'
       ) {
         windSum += level;
-      } else if (cue.generator === 'volcanic_rumble' || cue.generator === 'eruption_boom' || cue.generator === 'title_impact') {
+      } else if (
+        cue.generator === 'volcanic_rumble' ||
+        cue.generator === 'eruption_boom' ||
+        cue.generator === 'title_impact' ||
+        cue.generator === 'tank_steel_groan' ||
+        cue.generator === 'steel_rupture_blast' ||
+        cue.generator === 'molasses_surge_roar' ||
+        cue.generator === 'timber_steel_crash' ||
+        cue.generator === 'verdict_gavel_impact'
+      ) {
         rumbleSum += level;
       } else if (cue.generator === 'stratospheric_air' || cue.generator === 'crystal_chime') {
         airSum += level;
-      } else if (cue.generator === 'pad_d_minor' || cue.generator === 'pad_f_major') {
+      } else if (
+        cue.generator === 'pad_d_minor' ||
+        cue.generator === 'pad_f_major' ||
+        cue.generator === 'somber_brass_drone' ||
+        cue.generator === 'elegy_c_minor_pad'
+      ) {
         padSum += level;
-        if (cue.generator === 'pad_f_major') useFMajor = true;
+        if (cue.generator === 'pad_f_major') padMode = 'f_major';
+        else if (cue.generator === 'somber_brass_drone' || cue.generator === 'elegy_c_minor_pad') {
+          padMode = 'c_minor';
+        }
       }
     }
 
-    if (useFMajor) {
+    if (padMode === 'f_major') {
       this.padOsc1.frequency.setTargetAtTime(174.61, now, 0.35);
       this.padOsc2.frequency.setTargetAtTime(261.63, now, 0.35);
+    } else if (padMode === 'c_minor') {
+      this.padOsc1.frequency.setTargetAtTime(130.81, now, 0.35);
+      this.padOsc2.frequency.setTargetAtTime(196.0, now, 0.35);
     } else {
       this.padOsc1.frequency.setTargetAtTime(146.83, now, 0.35);
       this.padOsc2.frequency.setTargetAtTime(220.0, now, 0.35);

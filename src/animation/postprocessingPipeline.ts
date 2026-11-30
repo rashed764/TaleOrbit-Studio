@@ -239,11 +239,12 @@ export const SHOT_POST_PRESETS: Record<SceneId, ShotPostConfig> = {
 };
 
 export function getShotPostConfig(
-  ev: Pick<TimelineEvaluation, 'scene' | 'coldFactor'>,
+  ev: { scene: { id: SceneId; envId: string }; coldFactor?: number },
   overrides: PostprocessingOverrides = DEFAULT_POSTPROCESSING_OVERRIDES,
+  postPresets: Record<SceneId, ShotPostConfig> = SHOT_POST_PRESETS,
 ): ShotPostConfig {
-  const base = SHOT_POST_PRESETS[ev.scene.id];
-  const coldShift = ev.scene.envId === 'ENV-01' ? ev.coldFactor : 0;
+  const base = postPresets[ev.scene.id];
+  const coldShift = ev.scene.envId === 'ENV-01' ? (ev.coldFactor ?? 0) : 0;
 
   return {
     ...base,
@@ -268,13 +269,15 @@ export function getShotPostConfig(
   };
 }
 
+export type PostPipelineEvalInput = { scene: { id: SceneId; envId: string }; coldFactor?: number };
+
 export interface TaleorbitPostPipeline {
   composer: EffectComposer;
-  activeEffectsLabel: (ev: TimelineEvaluation, overrides?: PostprocessingOverrides) => string[];
+  activeEffectsLabel: (ev: PostPipelineEvalInput, overrides?: PostprocessingOverrides) => string[];
   setBloomTargets: (objects: THREE.Object3D[]) => void;
   setDofTarget: (target: THREE.Vector3 | null, focusRange?: number, bokehScale?: number) => void;
   renderFrame: (
-    ev: TimelineEvaluation,
+    ev: PostPipelineEvalInput,
     overrides?: PostprocessingOverrides,
     dofTarget?: THREE.Vector3 | null,
     focusRange?: number,
@@ -288,8 +291,13 @@ export function createTaleorbitPostPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
-  options?: { bloomObjects?: THREE.Object3D[]; toneMappingExposure?: number },
+  options?: {
+    bloomObjects?: THREE.Object3D[];
+    toneMappingExposure?: number;
+    postPresets?: Record<SceneId, ShotPostConfig>;
+  },
 ): TaleorbitPostPipeline {
+  const resolvedPresets = options?.postPresets ?? SHOT_POST_PRESETS;
   const composer = new EffectComposer(renderer, {
     frameBufferType: THREE.HalfFloatType,
     multisampling: 0,
@@ -387,9 +395,9 @@ export function createTaleorbitPostPipeline(
       }
       dofEffect.bokehScale = bokehScale;
     },
-    activeEffectsLabel(ev: TimelineEvaluation, overrides = DEFAULT_POSTPROCESSING_OVERRIDES) {
+    activeEffectsLabel(ev: PostPipelineEvalInput, overrides = DEFAULT_POSTPROCESSING_OVERRIDES) {
       if (!overrides.enabled) return ['RAW_FORWARD_ONLY'];
-      const cfg = getShotPostConfig(ev, overrides);
+      const cfg = getShotPostConfig(ev, overrides, resolvedPresets);
       const list: string[] = ['ACES_FILMIC'];
       if (cfg.aoEnabled) list.push('SSAO');
       if (cfg.bloomEnabled) list.push('SELECTIVE_BLOOM');
@@ -400,7 +408,7 @@ export function createTaleorbitPostPipeline(
       return list;
     },
     renderFrame(
-      ev: TimelineEvaluation,
+      ev: PostPipelineEvalInput,
       overrides = DEFAULT_POSTPROCESSING_OVERRIDES,
       dofTarget = null,
       focusRange = 3.0,
@@ -413,7 +421,7 @@ export function createTaleorbitPostPipeline(
         return;
       }
 
-      const cfg = getShotPostConfig(ev, overrides);
+      const cfg = getShotPostConfig(ev, overrides, resolvedPresets);
 
       // Avoid double tone mapping while EffectComposer runs ToneMappingEffect
       renderer.toneMapping = THREE.NoToneMapping;

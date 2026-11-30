@@ -1,28 +1,38 @@
 import { BookOpen, Film } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ACTIVE_PROJECT_ID,
   clearCachedProjectPreviewData,
   getActiveProjectDescriptor,
+  resolveActiveProjectIdFromUrl,
+  type ActiveProjectDescriptor,
 } from './animation/activeProject';
 import type { ExportConfig, ExportResultMeta } from './animation/exportSpec';
+import { auditMolassesCameraClipping } from './animation/projects/molasses1919/cameraChoreography';
+import { runMolassesContinuityAudit } from './animation/projects/molasses1919/continuity';
+import { MOLASSES_ASSET_MANIFEST, MOLASSES_FACT_MAP } from './animation/projects/molasses1919/provenance';
+import {
+  MOLASSES_SCENES,
+  MOLASSES_SUBTITLE_CUES,
+  evaluateMolassesTimeline,
+} from './animation/projects/molasses1919/timeline';
+import { validateProvenanceCompleteness } from './animation/provenance';
 import { runPreflightQcAudit, type PreflightQcSummary } from './animation/qcChecks';
-import { SCENES, TOTAL_FRAMES, evaluateTimeline } from './animation/timeline';
+import { evaluateTimeline } from './animation/timeline';
 import { BibleDrawer } from './components/BibleDrawer';
 import { BottomTransportDock } from './components/BottomTransportDock';
 import { CinemaStage, type CinemaStageHandle, type ExportProgress } from './components/CinemaStage';
 import { ExportMp4Modal } from './components/ExportMp4Modal';
 
-function getInitialFrameFromUrl(isEmpty: boolean): number {
-  if (isEmpty) return 0;
+function getInitialFrameFromUrl(project: ActiveProjectDescriptor): number {
+  if (project.isEmpty || project.totalFrames <= 0) return 0;
   const params = new URLSearchParams(window.location.search);
   const sceneParam = params.get('scene');
   if (sceneParam) {
-    const matched = SCENES.find((s) => s.id === sceneParam.padStart(2, '0'));
+    const matched = project.scenes.find((s) => s.id === sceneParam.padStart(2, '0'));
     if (matched) return matched.startFrame;
   }
   const frameParam = Number(params.get('frame'));
-  if (Number.isFinite(frameParam) && frameParam >= 0 && frameParam < TOTAL_FRAMES) {
+  if (Number.isFinite(frameParam) && frameParam >= 0 && frameParam < project.totalFrames) {
     return Math.floor(frameParam);
   }
   return 0;
@@ -36,10 +46,27 @@ function getInitialFxPreference(): { initial: boolean; explicit: boolean } {
   return { initial: false, explicit: false };
 }
 
+function buildFallbackPreflightQc(project: ActiveProjectDescriptor): PreflightQcSummary {
+  if (project.id !== 'molasses_1919') return runPreflightQcAudit(null);
+  return runPreflightQcAudit(null, {
+    continuity: runMolassesContinuityAudit(MOLASSES_SCENES),
+    cameraClipping: auditMolassesCameraClipping(),
+    provenanceOk: validateProvenanceCompleteness(
+      MOLASSES_SCENES,
+      MOLASSES_SUBTITLE_CUES,
+      MOLASSES_FACT_MAP,
+    ).ok,
+    assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
+  });
+}
+
 export default function App() {
-  const activeProject = useMemo(() => getActiveProjectDescriptor(ACTIVE_PROJECT_ID), []);
+  const activeProject = useMemo(
+    () => getActiveProjectDescriptor(resolveActiveProjectIdFromUrl()),
+    [],
+  );
   const stageRef = useRef<CinemaStageHandle | null>(null);
-  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl(activeProject.isEmpty));
+  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl(activeProject));
   const [playing, setPlaying] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [bibleOpen, setBibleOpen] = useState(false);
@@ -86,7 +113,13 @@ export default function App() {
     }
   }, [activeProject.isEmpty]);
 
-  const evalNow = useMemo(() => evaluateTimeline(frame), [frame]);
+  const evalNow = useMemo(
+    () =>
+      activeProject.id === 'molasses_1919'
+        ? evaluateMolassesTimeline(frame)
+        : evaluateTimeline(frame),
+    [activeProject.id, frame],
+  );
 
   const handlePreviewProfileReady = useCallback(
     (info: { mode: 'hardware_webgl' | 'software_gl'; gpu: string }) => {
@@ -94,9 +127,11 @@ export default function App() {
       if (!fxUserLockedRef.current) {
         setEnablePostprocessing(info.mode === 'hardware_webgl');
       }
-      setPreflightQc(stageRef.current?.getPreflightQc() ?? runPreflightQcAudit(null));
+      setPreflightQc(
+        stageRef.current?.getPreflightQc() ?? buildFallbackPreflightQc(activeProject),
+      );
     },
-    [],
+    [activeProject],
   );
 
   const handleTogglePostprocessing = useCallback(() => {
@@ -106,9 +141,11 @@ export default function App() {
 
   useEffect(() => {
     if (bibleOpen) {
-      setPreflightQc(stageRef.current?.getPreflightQc() ?? runPreflightQcAudit(null));
+      setPreflightQc(
+        stageRef.current?.getPreflightQc() ?? buildFallbackPreflightQc(activeProject),
+      );
     }
-  }, [bibleOpen]);
+  }, [bibleOpen, activeProject]);
 
   const handleSeekFrame = useCallback((targetFrame: number) => {
     stageRef.current?.seekToFrame(targetFrame);
@@ -152,7 +189,7 @@ export default function App() {
       status: 'Initializing render...',
       phase: 'preparing',
       renderedFrames: 0,
-      totalFrames: TOTAL_FRAMES,
+      totalFrames: activeProject.totalFrames,
       fps: 0,
       etaSec: 0,
     });
@@ -168,7 +205,7 @@ export default function App() {
       abortControllerRef.current = null;
       setExportRendering(false);
     }
-  }, [exportConfig, exportRendering]);
+  }, [activeProject.totalFrames, exportConfig, exportRendering]);
 
   const handleCancelExport = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -223,7 +260,9 @@ export default function App() {
         stageRef.current?.seekToFrame(Math.max(0, frame - 1));
       } else if (e.key === 'ArrowRight' && !exportModalOpen) {
         e.preventDefault();
-        stageRef.current?.seekToFrame(Math.min(TOTAL_FRAMES - 1, frame + 1));
+        stageRef.current?.seekToFrame(
+          Math.min(Math.max(0, activeProject.totalFrames - 1), frame + 1),
+        );
       } else if (e.key === 'Escape') {
         if (exportModalOpen && !exportRendering) setExportModalOpen(false);
         else if (bibleOpen) setBibleOpen(false);
@@ -231,7 +270,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [playing, frame, bibleOpen, exportModalOpen, exportRendering]);
+  }, [playing, frame, bibleOpen, exportModalOpen, exportRendering, activeProject.totalFrames]);
 
   return (
     <div
@@ -257,25 +296,49 @@ export default function App() {
             <span className="text-xs font-mono-tabular text-[#8C96A6]">
               Empty Project Shell · 0 active scenes
             </span>
+          ) : activeProject.id === 'molasses_1919' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(activeProject.scenes[0]?.startFrame ?? 0)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Commercial St
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(activeProject.scenes[4]?.startFrame ?? 882)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                The Rupture
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSeekFrame(activeProject.scenes[9]?.startFrame ?? 1857)}
+                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Investigation
+              </button>
+            </>
           ) : (
             <>
               <button
                 type="button"
-                onClick={() => handleSeekFrame(SCENES[0].startFrame)}
+                onClick={() => handleSeekFrame(activeProject.scenes[0]?.startFrame ?? 0)}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 New England
               </button>
               <button
                 type="button"
-                onClick={() => handleSeekFrame(SCENES[4].startFrame)}
+                onClick={() => handleSeekFrame(activeProject.scenes[4]?.startFrame ?? 0)}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 Mount Tambora
               </button>
               <button
                 type="button"
-                onClick={() => handleSeekFrame(SCENES[6].startFrame)}
+                onClick={() => handleSeekFrame(activeProject.scenes[6]?.startFrame ?? 0)}
                 className="hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 Aerosols
@@ -335,6 +398,7 @@ export default function App() {
       {/* Export MP4 Studio Modal */}
       <ExportMp4Modal
         open={exportModalOpen}
+        project={activeProject}
         isEmptyProject={activeProject.isEmpty}
         defaultEmptyFilename={activeProject.defaultFilename}
         config={exportConfig}
@@ -356,6 +420,7 @@ export default function App() {
       {/* Collapsible Production Bible Drawer */}
       <BibleDrawer
         open={bibleOpen}
+        project={activeProject}
         isEmptyProject={activeProject.isEmpty}
         activeSceneId={evalNow.scene.id}
         lastExportResult={exportResult}

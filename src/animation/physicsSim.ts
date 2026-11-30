@@ -279,3 +279,235 @@ export function sampleBakedEjecta(
   );
   return true;
 }
+
+// =========================================================================
+// 1919 BOSTON MOLASSES TANK RUPTURE — RAPIER 3D STEEL PLATE & RIVET DEBRIS
+// =========================================================================
+export const MOLASSES_DEBRIS_START_FRAME = 900; // Exact 30.00s tank rupture instant (zero premature debris at 00:29.76)
+export const MOLASSES_DEBRIS_END_FRAME = 1029; // Scene 05 end frame (exclusive)
+export const MOLASSES_DEBRIS_FRAME_COUNT = MOLASSES_DEBRIS_END_FRAME - MOLASSES_DEBRIS_START_FRAME; // 129 frames
+export const MOLASSES_DEBRIS_COUNT = 26;
+export const MOLASSES_PHYSICS_SEED = 19190115;
+
+let cachedMolassesRapierBake: BakedPhysicsSimulation | null = null;
+
+function generateMolassesDebrisSpecs(seed: number): EjectaSpec[] {
+  const rng = mulberry32(seed);
+  const specs: EjectaSpec[] = [];
+  for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+    // Blast erupts east/southeast off tank seam (-1.3, y, -10.2) into Commercial Street
+    const isSteelPlate = i < 12;
+    const angle = -0.3 + (rng() - 0.5) * 1.15; // Fan toward +x and +z Commercial Street
+    const speedOut = isSteelPlate ? 3.8 + rng() * 4.2 : 4.6 + rng() * 5.0;
+    const speedUp = isSteelPlate ? 3.2 + rng() * 3.6 : 4.0 + rng() * 4.4;
+    const radius = isSteelPlate ? 0.42 + rng() * 0.24 : 0.085 + rng() * 0.06;
+    const spawnDelayFrames = (i % 5) * 3 + Math.floor(rng() * 4);
+
+    specs.push({
+      id: i,
+      spawnDelayFrames,
+      radius,
+      spawnPos: [
+        -1.35 + (rng() - 0.5) * 0.75,
+        1.05 + rng() * 2.35,
+        -10.1 + (rng() - 0.5) * 2.1,
+      ],
+      launchVel: [
+        Math.cos(angle) * speedOut,
+        speedUp,
+        Math.sin(angle) * speedOut + 2.4,
+      ],
+      angVel: [
+        (rng() - 0.5) * 11,
+        (rng() - 0.5) * 11,
+        (rng() - 0.5) * 11,
+      ],
+    });
+  }
+  return specs;
+}
+
+/**
+ * Runs a deterministic fixed-timestep Rapier 3D simulation of torn steel tank plates
+ * and sheared rivets erupting onto Commercial Street and colliding with Engine 31,
+ * railway piers, and cobblestones.
+ */
+export async function bakeMolassesRuptureWithRapier(
+  seed = MOLASSES_PHYSICS_SEED,
+): Promise<BakedPhysicsSimulation> {
+  await ensureRapierInitialized();
+
+  const specs = generateMolassesDebrisSpecs(seed);
+  const transforms = new Float32Array(
+    MOLASSES_DEBRIS_FRAME_COUNT * MOLASSES_DEBRIS_COUNT * STRIDE,
+  );
+  const radii = new Float32Array(MOLASSES_DEBRIS_COUNT);
+  for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+    radii[i] = specs[i].radius;
+  }
+
+  const world = new RAPIER.World({ x: 0.0, y: -9.81, z: 0.0 });
+  world.timestep = PHYSICS_TIMESTEP;
+
+  // Commercial Street cobblestones floor (y = 0)
+  const streetBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(40, 0.5, 40).setFriction(0.82).setRestitution(0.24),
+    streetBody,
+  );
+
+  // Engine 31 firehouse wall collider (-6.8, 1.9, -2.5)
+  const engine31Body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed().setTranslation(-6.8, 1.9, -2.5),
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(2.0, 1.9, 2.0).setFriction(0.8).setRestitution(0.28),
+    engine31Body,
+  );
+
+  // Elevated Railway steel piers along x = 4.6
+  for (const pz of [-12, -4, 4, 12]) {
+    const pier = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(4.6, 2.7, pz));
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.35, 2.7, 0.35).setFriction(0.75).setRestitution(0.35),
+      pier,
+    );
+  }
+
+  // East brick tenements along x = 9.5
+  const tenementsBody = world.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed().setTranslation(9.5, 3.0, 0),
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(1.7, 3.0, 18.0).setFriction(0.8).setRestitution(0.25),
+    tenementsBody,
+  );
+
+  const activeBodies: (RAPIER.RigidBody | null)[] = new Array(MOLASSES_DEBRIS_COUNT).fill(null);
+
+  for (let f = 0; f < MOLASSES_DEBRIS_FRAME_COUNT; f++) {
+    for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+      const sp = specs[i];
+      if (f === sp.spawnDelayFrames && !activeBodies[i]) {
+        const desc = RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(sp.spawnPos[0], sp.spawnPos[1], sp.spawnPos[2])
+          .setLinvel(sp.launchVel[0], sp.launchVel[1], sp.launchVel[2])
+          .setAngvel({ x: sp.angVel[0], y: sp.angVel[1], z: sp.angVel[2] })
+          .setLinearDamping(0.12)
+          .setAngularDamping(0.18);
+        const body = world.createRigidBody(desc);
+        const collider =
+          i < 12
+            ? RAPIER.ColliderDesc.cuboid(sp.radius * 1.15, sp.radius * 0.08, sp.radius * 0.95)
+            : RAPIER.ColliderDesc.ball(sp.radius);
+        world.createCollider(
+          collider.setRestitution(0.26).setFriction(0.8).setDensity(7.2),
+          body,
+        );
+        activeBodies[i] = body;
+      }
+    }
+
+    world.step();
+
+    for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+      const base = (f * MOLASSES_DEBRIS_COUNT + i) * STRIDE;
+      const body = activeBodies[i];
+      if (!body) {
+        transforms[base + 7] = 0;
+        continue;
+      }
+      const tr = body.translation();
+      const rot = body.rotation();
+      transforms[base] = tr.x;
+      transforms[base + 1] = tr.y;
+      transforms[base + 2] = tr.z;
+      transforms[base + 3] = rot.x;
+      transforms[base + 4] = rot.y;
+      transforms[base + 5] = rot.z;
+      transforms[base + 6] = rot.w;
+      transforms[base + 7] = 1;
+    }
+  }
+
+  world.free();
+
+  return {
+    engine: 'rapier3d-compat',
+    seed,
+    timestepSec: PHYSICS_TIMESTEP,
+    startFrame: MOLASSES_DEBRIS_START_FRAME,
+    frameCount: MOLASSES_DEBRIS_FRAME_COUNT,
+    bodyCount: MOLASSES_DEBRIS_COUNT,
+    radii,
+    transforms,
+  };
+}
+
+export function buildAnalyticalMolassesDebris(
+  seed = MOLASSES_PHYSICS_SEED,
+): BakedPhysicsSimulation {
+  const specs = generateMolassesDebrisSpecs(seed);
+  const transforms = new Float32Array(
+    MOLASSES_DEBRIS_FRAME_COUNT * MOLASSES_DEBRIS_COUNT * STRIDE,
+  );
+  const radii = new Float32Array(MOLASSES_DEBRIS_COUNT);
+  const q = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+
+  for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+    radii[i] = specs[i].radius;
+  }
+
+  for (let f = 0; f < MOLASSES_DEBRIS_FRAME_COUNT; f++) {
+    for (let i = 0; i < MOLASSES_DEBRIS_COUNT; i++) {
+      const sp = specs[i];
+      const base = (f * MOLASSES_DEBRIS_COUNT + i) * STRIDE;
+      if (f < sp.spawnDelayFrames) {
+        transforms[base + 7] = 0;
+        continue;
+      }
+      const dt = (f - sp.spawnDelayFrames) * PHYSICS_TIMESTEP;
+      const x = Math.min(7.2, sp.spawnPos[0] + sp.launchVel[0] * dt * 0.9);
+      const rawY = sp.spawnPos[1] + sp.launchVel[1] * dt - 0.5 * 9.81 * dt * dt;
+      const z = sp.spawnPos[2] + sp.launchVel[2] * dt * 0.9;
+      const floorY = sp.radius * 0.45 + 0.05;
+      const y = Math.max(floorY, rawY);
+
+      const spinScale = rawY <= floorY ? 0.12 : 1;
+      euler.set(
+        sp.angVel[0] * dt * spinScale,
+        sp.angVel[1] * dt * spinScale,
+        sp.angVel[2] * dt * spinScale,
+      );
+      q.setFromEuler(euler);
+
+      transforms[base] = x;
+      transforms[base + 1] = y;
+      transforms[base + 2] = z;
+      transforms[base + 3] = q.x;
+      transforms[base + 4] = q.y;
+      transforms[base + 5] = q.z;
+      transforms[base + 6] = q.w;
+      transforms[base + 7] = 1;
+    }
+  }
+
+  return {
+    engine: 'analytical_ballistic_fallback',
+    seed,
+    timestepSec: PHYSICS_TIMESTEP,
+    startFrame: MOLASSES_DEBRIS_START_FRAME,
+    frameCount: MOLASSES_DEBRIS_FRAME_COUNT,
+    bodyCount: MOLASSES_DEBRIS_COUNT,
+    radii,
+    transforms,
+  };
+}
+
+export async function getOrBakeMolassesRapierSimulation(): Promise<BakedPhysicsSimulation> {
+  if (!cachedMolassesRapierBake) {
+    cachedMolassesRapierBake = await bakeMolassesRuptureWithRapier(MOLASSES_PHYSICS_SEED);
+  }
+  return cachedMolassesRapierBake;
+}

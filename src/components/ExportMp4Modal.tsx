@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import type { ActiveProjectDescriptor } from '../animation/activeProject';
 import {
   EXPORT_PRESETS,
   buildExportFilename,
@@ -28,6 +29,7 @@ import type { ExportProgress } from './CinemaStage';
 
 interface ExportMp4ModalProps {
   open: boolean;
+  project?: ActiveProjectDescriptor;
   isEmptyProject?: boolean;
   defaultEmptyFilename?: string;
   config: ExportConfig;
@@ -46,6 +48,7 @@ interface ExportMp4ModalProps {
 
 export function ExportMp4Modal({
   open,
+  project,
   isEmptyProject = false,
   defaultEmptyFilename = 'taleorbit_untitled_project.mp4',
   config,
@@ -67,11 +70,18 @@ export function ExportMp4Modal({
 
   if (!open) return null;
 
+  const scenesList = project && project.scenes.length > 0 ? project.scenes : SCENES;
+  const totalFrames = project ? project.totalFrames : 2193;
+  const durationSec = project ? project.durationSec : 73.09;
+  const activeFps = project?.fps ?? FPS;
+
   const range = isEmptyProject
     ? { startFrame: 0, endFrame: 0, frameCount: 0, startSec: 0, durationSec: 0 }
-    : buildExportRange(config.scope, config.sceneId);
+    : buildExportRange(config.scope, config.sceneId, project);
   const preset = EXPORT_PRESETS[config.presetId];
-  const targetFilename = isEmptyProject ? defaultEmptyFilename : buildExportFilename(config);
+  const targetFilename = isEmptyProject
+    ? defaultEmptyFilename
+    : buildExportFilename(config, project);
 
   const handleClearVideo = () => {
     setDownloadError(null);
@@ -149,7 +159,7 @@ export function ExportMp4Modal({
                 Export MP4 Video
               </h2>
               <p className="text-[11px] text-[#949EAE] font-mono-tabular">
-                H.264 · {FPS} FPS · {preset.width}×{preset.height} · Final Master Profile
+                H.264 · {activeFps} FPS · {preset.width}×{preset.height} · Final Master Profile
               </p>
             </div>
           </div>
@@ -437,7 +447,9 @@ export function ExportMp4Modal({
                   >
                     <div className="text-xs font-semibold">Full Film</div>
                     <div className="text-[11px] text-[#949EAE] font-mono-tabular mt-0.5">
-                      {isEmptyProject ? '0 frames · 0.00s' : '2,193 frames · 73.09s'}
+                      {isEmptyProject
+                        ? '0 frames · 0.00s'
+                        : `${totalFrames.toLocaleString()} frames · ${durationSec.toFixed(2)}s`}
                     </div>
                   </button>
                   <button
@@ -468,7 +480,7 @@ export function ExportMp4Modal({
                       onChange={(e) => setSceneId(e.target.value as SceneId)}
                       className="w-full rounded-lg border border-[#2C3444] bg-[#171C26] px-3 py-2 text-xs text-[#FAF4EC] focus:outline-none focus:border-[#D97736]"
                     >
-                      {SCENES.map((sc) => {
+                      {scenesList.map((sc) => {
                         const cnt = sc.endFrame - sc.startFrame;
                         return (
                           <option key={sc.id} value={sc.id}>

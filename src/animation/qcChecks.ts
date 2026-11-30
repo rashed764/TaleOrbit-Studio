@@ -142,17 +142,28 @@ export interface PreflightQcSummary {
   assetManifestCount: number;
 }
 
-export function runPreflightQcAudit(scene?: THREE.Scene | null): PreflightQcSummary {
-  const cont: ContinuityAuditReport = runContinuityAudit();
-  const clip = auditCameraClipping();
+export interface PreflightQcOverrides {
+  continuity?: ContinuityAuditReport;
+  cameraClipping?: CameraClippingAuditReport;
+  provenanceOk?: boolean;
+  assetManifestCount?: number;
+}
+
+export function runPreflightQcAudit(
+  scene?: THREE.Scene | null,
+  overrides?: PreflightQcOverrides,
+): PreflightQcSummary {
+  const cont: ContinuityAuditReport = overrides?.continuity ?? runContinuityAudit();
+  const clip = overrides?.cameraClipping ?? auditCameraClipping();
   const texAudit = scene ? auditSceneTexturesAndMaterials(scene) : null;
-  const prov = validateProvenanceCompleteness();
+  const provenanceOk = overrides?.provenanceOk ?? validateProvenanceCompleteness().ok;
+  const assetManifestCount = overrides?.assetManifestCount ?? ASSET_MANIFEST.length;
 
   const ok =
     cont.ok &&
     clip.ok &&
     (texAudit ? texAudit.ok : true) &&
-    prov.ok;
+    provenanceOk;
 
   return {
     generatedAt: new Date().toISOString(),
@@ -165,8 +176,8 @@ export function runPreflightQcAudit(scene?: THREE.Scene | null): PreflightQcSumm
     },
     cameraClipping: clip,
     texturesAndMaterials: texAudit,
-    provenanceOk: prov.ok,
-    assetManifestCount: ASSET_MANIFEST.length,
+    provenanceOk,
+    assetManifestCount,
   };
 }
 
@@ -190,8 +201,11 @@ export function buildUnifiedQcChecklist(params: {
   exportResult?: ExportResultMeta | null;
   expectedWidth?: number;
   expectedHeight?: number;
+  totalFramesChecked?: number;
 }): QcCheckRow[] {
   const { preflight, exportResult } = params;
+  const checkedFrames =
+    params.totalFramesChecked ?? preflight.cameraClipping.totalFramesChecked ?? 2193;
   const rows: QcCheckRow[] = [
     {
       id: 'CONTINUITY',
@@ -201,7 +215,7 @@ export function buildUnifiedQcChecklist(params: {
     },
     {
       id: 'CAMERA_CLIPPING',
-      label: 'Camera Clipping (2,193 frames)',
+      label: `Camera Clipping (${checkedFrames.toLocaleString()} frames)`,
       status: preflight.cameraClipping.ok ? 'PASS' : 'FAIL',
       detail: preflight.cameraClipping.ok
         ? `Min clearance ${preflight.cameraClipping.minClearanceMeters}m (Frame ${preflight.cameraClipping.worstFrame}, Scene ${preflight.cameraClipping.worstSceneId})`
