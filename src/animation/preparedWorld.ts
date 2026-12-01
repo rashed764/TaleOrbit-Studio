@@ -11,6 +11,8 @@ import {
   type PreparedSceneLayoutInstance,
 } from './preparedProject';
 import type { BakedPhysicsSimulation } from './physicsSim';
+import { LIGHTHOUSE_PROJECT_ID } from './lighthouseTimeline';
+import { buildLighthouseWorld } from './lighthouseWorld';
 import { FPS, type TimelineEvaluation } from './timeline';
 import type { WorldHandles } from './worldBuilder';
 
@@ -209,6 +211,9 @@ export function buildPreparedWorld(
   isSoftwareGl: boolean,
   options: BuildPreparedWorldOptions = {},
 ): PreparedWorldHandles {
+  if (detail.projectId === LIGHTHOUSE_PROJECT_ID) {
+    return buildLighthouseWorld(renderer, detail, isSoftwareGl, options);
+  }
   const ownsAssetManager = !options.assetManager;
   const assetManager = options.assetManager ?? new AssetPipelineManager();
   const scene = new THREE.Scene();

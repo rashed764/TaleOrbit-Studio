@@ -1,6 +1,13 @@
 import type { ActiveProjectDescriptor } from './activeProject';
 import type { AudioCue } from './audioPlan';
 import {
+  LIGHTHOUSE_AUDIO_CUES,
+  LIGHTHOUSE_DURATION_SEC,
+  LIGHTHOUSE_PROJECT_ID,
+  LIGHTHOUSE_SENTENCE_TIMINGS,
+  LIGHTHOUSE_TOTAL_FRAMES,
+} from './lighthouseTimeline';
+import {
   FPS,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
@@ -1258,11 +1265,31 @@ export function buildPreparedTimeline(input: PreparedTimelineInput): PreparedTim
       ).map(() => [] as string[]);
 
   const sceneCount = Math.max(1, groups.length);
+  const useShotTimes =
+    Boolean(shotTimes && shotTimes.length === sceneCount) &&
+    shotTimes!.every(
+      (shot, idx) =>
+        Number.isFinite(shot.startSec) &&
+        Number.isFinite(shot.endSec) &&
+        shot.endSec > shot.startSec &&
+        (idx === 0 || shot.startSec >= shotTimes![idx - 1].startSec),
+    );
+
   const scenes: SceneDefinition[] = [];
   const sceneShots: Record<string, string[]> = {};
   for (let index = 0; index < sceneCount; index++) {
-    const startSec = durationSec > 0 ? (durationSec * index) / sceneCount : 0;
-    const endSec = durationSec > 0 ? (durationSec * (index + 1)) / sceneCount : 0;
+    const startSec = useShotTimes
+      ? Math.max(0, Math.min(durationSec, shotTimes![index].startSec))
+      : durationSec > 0
+        ? (durationSec * index) / sceneCount
+        : 0;
+    const endSec = useShotTimes
+      ? index === sceneCount - 1
+        ? durationSec
+        : Math.max(startSec, Math.min(durationSec, shotTimes![index].endSec))
+      : durationSec > 0
+        ? (durationSec * (index + 1)) / sceneCount
+        : 0;
     const startFrame = Math.max(0, Math.floor(startSec * FPS));
     const endFrame = Math.max(startFrame, Math.min(
       Math.max(0, totalFrames - 1),
@@ -1366,6 +1393,16 @@ export function preparedFileUrl(projectId: string, relativePath: string): string
 
 export function buildPreparedProjectDescriptor(detail: PreparedProjectDetail): ActiveProjectDescriptor {
   const title = detail.title || detail.manifest.title || detail.projectId;
+  const isLighthouse = detail.projectId === LIGHTHOUSE_PROJECT_ID;
+  const subtitleCues: SubtitleCue[] = isLighthouse
+    ? LIGHTHOUSE_SENTENCE_TIMINGS.map((s) => ({
+        id: s.id,
+        startSec: s.startSec,
+        endSec: s.endSec,
+        text: s.text,
+      }))
+    : detail.timeline.subtitleCues;
+
   return {
     id: preparedProjectIdToUrlId(detail.projectId) as ActiveProjectDescriptor['id'],
     isEmpty: false,
@@ -1373,12 +1410,12 @@ export function buildPreparedProjectDescriptor(detail: PreparedProjectDetail): A
     fps: detail.timeline.fps || FPS,
     width: VIDEO_WIDTH,
     height: VIDEO_HEIGHT,
-    totalFrames: detail.timeline.totalFrames,
-    durationSec: detail.timeline.durationSec,
+    totalFrames: isLighthouse ? LIGHTHOUSE_TOTAL_FRAMES : detail.timeline.totalFrames,
+    durationSec: isLighthouse ? LIGHTHOUSE_DURATION_SEC : detail.timeline.durationSec,
     scenes: detail.timeline.scenes,
-    subtitleCues: detail.timeline.subtitleCues,
+    subtitleCues,
     audioSrc: detail.narration.path ? preparedNarrationUrl(detail.projectId) : null,
-    audioCues: preparedAudioCues(detail),
+    audioCues: isLighthouse ? LIGHTHOUSE_AUDIO_CUES : preparedAudioCues(detail),
     defaultFilename: preparedFilename(title),
     prepared: detail,
   };

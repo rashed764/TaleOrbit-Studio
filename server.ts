@@ -17,6 +17,11 @@ import {
   renderProceduralMixToPcm,
   type AudioCue,
 } from './src/animation/audioPlan';
+import {
+  LIGHTHOUSE_AUDIO_CUES,
+  LIGHTHOUSE_PROJECT_ID,
+  isLighthouseNarrationSpeakingAt,
+} from './src/animation/lighthouseTimeline';
 import { runContinuityAudit, type ContinuityAuditReport } from './src/animation/continuity';
 import { unpackFrameBatch } from './src/animation/exportSpec';
 import { validateMp4ResponsePayload } from './src/animation/mp4Validation';
@@ -158,6 +163,7 @@ async function resolveServerProjectConfigAsync(
       '',
       detail.handoffMarkdown ?? '',
     ].join('\n');
+    const isLighthouse = detail.projectId === LIGHTHOUSE_PROJECT_ID;
     return {
       projectId: rawProjectId,
       projectTitle: detail.title,
@@ -167,8 +173,8 @@ async function resolveServerProjectConfigAsync(
       fps: detail.timeline.fps,
       durationSec: detail.timeline.durationSec,
       scenes: detail.timeline.scenes,
-      audioCues: [],
-      isSpeakingFn: () => false,
+      audioCues: isLighthouse ? LIGHTHOUSE_AUDIO_CUES : [],
+      isSpeakingFn: isLighthouse ? isLighthouseNarrationSpeakingAt : () => false,
       defaultFilename: preparedFilename(detail.title),
       runContinuity: () => preparedContinuityReport(detail),
       factMapMd: () =>
@@ -534,6 +540,30 @@ async function startServer(): Promise<void> {
         }
       }
 
+      const resolvedFileSfx: Array<{
+        cue: AudioCue;
+        filePath: string;
+        winStart: number;
+        effDur: number;
+      }> = [];
+      if (meta.includeAudio && proj.preparedDetail) {
+        const endSec = startSec + durationSec;
+        for (const cue of proj.audioCues) {
+          if (cue.sourceKind !== 'FILE' || cue.trackType === 'NARRATION' || !cue.assetPath) continue;
+          if (cue.endSec <= startSec || cue.startSec >= endSec) continue;
+          const resolved = await preparedProjectStore.resolveFile(
+            proj.preparedDetail.projectId,
+            cue.assetPath,
+          );
+          if (resolved && fs.existsSync(resolved)) {
+            const winStart = Math.max(startSec, cue.startSec);
+            const winEnd = Math.min(endSec, cue.endSec);
+            const effDur = Math.max(0.05, winEnd - winStart);
+            resolvedFileSfx.push({ cue, filePath: resolved, winStart, effDur });
+          }
+        }
+      }
+
       const renderedBed = meta.includeAudio
         ? renderProceduralMixToPcm(
             proj.audioCues,
@@ -550,6 +580,7 @@ async function startServer(): Promise<void> {
         narrationFileExists: narrationExists,
         renderedBed,
         narrationSourcePath: proj.audioRel ?? 'not-generated',
+        includedFileCueIds: resolvedFileSfx.map((item) => item.cue.id),
       });
       fs.writeFileSync(
         path.join(dir, 'audio_mix_report.json'),
@@ -585,9 +616,50 @@ async function startServer(): Promise<void> {
         }
         args.push('-i', audioPath);
         args.push('-i', proceduralWavPath);
+
+        const filterChains: string[] = [
+          '[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[narr]',
+          '[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[bed]',
+        ];
+        const mixLabels: string[] = ['[narr]', '[bed]'];
+
+        resolvedFileSfx.forEach((item, sfxIdx) => {
+          const inputIdx = 3 + sfxIdx;
+          if (item.cue.trackType === 'AMBIENCE') {
+            args.push('-stream_loop', '-1');
+          }
+          args.push('-i', item.filePath);
+
+          const delayMs = Math.max(0, Math.round((item.winStart - startSec) * 1000));
+          const fadeIn = Math.min(item.cue.fadeInSec, item.effDur * 0.4);
+          const fadeOut = Math.min(item.cue.fadeOutSec, item.effDur * 0.4);
+          const fadeOutStart = Math.max(0, item.effDur - fadeOut);
+          const vol = item.cue.gain * (1 - item.cue.duckUnderNarration * 0.38);
+          const label = `[sfx${sfxIdx}]`;
+
+          const parts = [
+            `[${inputIdx}:a]aresample=44100`,
+            'aformat=sample_fmts=fltp:channel_layouts=stereo',
+            `atrim=0:${item.effDur.toFixed(3)}`,
+            'asetpts=PTS-STARTPTS',
+          ];
+          if (fadeIn > 0.01) parts.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}`);
+          if (fadeOut > 0.01) {
+            parts.push(`afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeOut.toFixed(3)}`);
+          }
+          parts.push(`volume=${vol.toFixed(4)}`);
+          if (delayMs > 0) parts.push(`adelay=${delayMs}|${delayMs}`);
+          filterChains.push(`${parts.join(',')}${label}`);
+          mixLabels.push(label);
+        });
+
+        filterChains.push(
+          `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.891:attack=5:release=50[aout]`,
+        );
+
         args.push(
           '-filter_complex',
-          '[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[narr];[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[bed];[narr][bed]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.891:attack=5:release=50[aout]',
+          filterChains.join(';'),
           '-map',
           '0:v:0',
           '-map',

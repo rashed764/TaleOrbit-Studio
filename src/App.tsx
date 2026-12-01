@@ -50,7 +50,11 @@ function buildFallbackPreflightQc(_project: ActiveProjectDescriptor): PreflightQ
 }
 
 export default function App() {
-  const initialProjectIdRef = useRef(resolveActiveProjectIdFromUrl());
+  const initialProjectIdRef = useRef<ReturnType<typeof resolveActiveProjectIdFromUrl>>(
+    typeof window !== 'undefined' && !new URLSearchParams(window.location.search).has('project')
+      ? 'prepared_LIGHTHOUSE-KEEPER-NOBODY-RESPECTED'
+      : resolveActiveProjectIdFromUrl(),
+  );
   const initialProjectId = initialProjectIdRef.current;
   const initialPreparedProjectId = preparedProjectIdFromUrlId(initialProjectId);
   const [activeProject, setActiveProject] = useState<ActiveProjectDescriptor>(() =>
@@ -128,7 +132,7 @@ export default function App() {
       setPlaying(false);
       setPreflightQc(null);
       setShowSubtitles(true);
-      setShowLabels(true);
+      setShowLabels(detail.projectId !== 'LIGHTHOUSE-KEEPER-NOBODY-RESPECTED');
       if (!options.preserveFrame) {
         const nextFrame = getInitialFrameFromUrl(descriptor);
         setFrame(nextFrame);

@@ -11,6 +11,12 @@ import {
 import { AssetPipelineManager } from '../animation/assetPipeline';
 import { isNarrationSpeakingAt } from '../animation/audioPlan';
 import {
+  LIGHTHOUSE_POST_PRESETS,
+  LIGHTHOUSE_PROJECT_ID,
+  auditLighthouseCameraClipping,
+  isLighthouseNarrationSpeakingAt,
+} from '../animation/lighthouseTimeline';
+import {
   renderCompositeFrame,
   renderOverlay2dLayer,
   renderPreparedOverlay2dLayer,
@@ -62,7 +68,17 @@ import { buildTaleorbitWorld, type WorldHandles } from '../animation/worldBuilde
 
 type AnyWorldHandles = WorldHandles | PreparedWorldHandles;
 
-function buildProjectPreflightQc(scene: THREE.Scene): PreflightQcSummary {
+function buildProjectPreflightQc(
+  scene: THREE.Scene,
+  project?: ActiveProjectDescriptor,
+): PreflightQcSummary {
+  if (project?.prepared?.projectId === LIGHTHOUSE_PROJECT_ID) {
+    return runPreflightQcAudit(scene, {
+      cameraClipping: auditLighthouseCameraClipping(0.18),
+      provenanceOk: project.prepared.validation.ok,
+      assetManifestCount: project.prepared.manifest.assets.length,
+    });
+  }
   return runPreflightQcAudit(scene);
 }
 
@@ -249,7 +265,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         });
       }
 
-      if (!projectIsEmpty) {
+      if (!projectIsEmpty && preparedDetail?.projectId !== LIGHTHOUSE_PROJECT_ID) {
         void assetManager.createEnvironmentMap(renderer).then(({ texture }) => {
           if (disposed) {
             texture.dispose();
@@ -261,10 +277,14 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         });
       }
 
+      const activePostPresets =
+        preparedDetail?.projectId === LIGHTHOUSE_PROJECT_ID
+          ? LIGHTHOUSE_POST_PRESETS
+          : SHOT_POST_PRESETS;
       const postPipeline = createTaleorbitPostPipeline(renderer, world.scene, world.camera, {
         bloomObjects: world.bloomObjects,
         toneMappingExposure: QUALITY_PROFILES.preview_fast.toneMappingExposure,
-        postPresets: SHOT_POST_PRESETS,
+        postPresets: activePostPresets,
       });
       postPipeline.setSize(previewDims.width, previewDims.height);
 
@@ -285,10 +305,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           });
       }
 
-      const soundEngine = new ProceduralSoundEngine(
-        project.audioCues,
-        preparedDetail ? () => false : isNarrationSpeakingAt,
-      );
+      const speakingCheckFn =
+        preparedDetail?.projectId === LIGHTHOUSE_PROJECT_ID
+          ? isLighthouseNarrationSpeakingAt
+          : preparedDetail
+            ? () => false
+            : isNarrationSpeakingAt;
+      const soundEngine = new ProceduralSoundEngine(project.audioCues, speakingCheckFn);
       soundEngineRef.current = soundEngine;
 
       const drawFrame = (f: number) => {
@@ -540,7 +563,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       getPreflightQc(): PreflightQcSummary | null {
         const eng = engineRef.current;
         if (!eng) return null;
-        return buildProjectPreflightQc(eng.world.scene);
+        return buildProjectPreflightQc(eng.world.scene, project);
       },
 
       clearRenderSessionMedia() {
@@ -663,7 +686,10 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         exportRenderer.shadowMap.type = THREE.PCFShadowMap;
 
         const exportAssetManager = new AssetPipelineManager();
-        const { texture: exportEnvTex } = await exportAssetManager.createEnvironmentMap(exportRenderer);
+        const exportEnvTex =
+          preparedDetail?.projectId === LIGHTHOUSE_PROJECT_ID
+            ? null
+            : (await exportAssetManager.createEnvironmentMap(exportRenderer)).texture;
 
         // Always build export world with full shadows enabled (isSoftwareGl=false)
         const exportWorld: AnyWorldHandles = preparedDetail
@@ -671,7 +697,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
               assetManager: exportAssetManager,
             })
           : buildTaleorbitWorld(exportRenderer, false);
-        exportWorld.scene.environment = exportEnvTex;
+        if (exportEnvTex) {
+          exportWorld.scene.environment = exportEnvTex;
+        }
 
         if (preparedDetail) {
           const report = await (exportWorld as PreparedWorldHandles).assetsReady;
@@ -709,18 +737,29 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           {
             bloomObjects: exportWorld.bloomObjects,
             toneMappingExposure: finalProfile.toneMappingExposure,
-            postPresets: SHOT_POST_PRESETS,
+            postPresets:
+              preparedDetail?.projectId === LIGHTHOUSE_PROJECT_ID
+                ? LIGHTHOUSE_POST_PRESETS
+                : SHOT_POST_PRESETS,
           },
         );
         exportPostPipeline.setSize(preset.width, preset.height);
 
+        const exportGlInfo = probeGlRendererInfo(
+          exportRenderer.getContext() as WebGL2RenderingContext | null,
+        );
+        const exportIsSoftwareGl = exportGlInfo.mode === 'software_gl';
+
         const fxOverrides: PostprocessingOverrides = {
           ...DEFAULT_POSTPROCESSING_OVERRIDES,
           enabled: fxEnabled,
+          ao: !exportIsSoftwareGl,
+          dof: !exportIsSoftwareGl,
+          smaa: !exportIsSoftwareGl,
         };
         const sampleEv = evalFrame(range.startFrame);
         const activeEffects = exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
-        const preflightQc = buildProjectPreflightQc(exportWorld.scene);
+        const preflightQc = buildProjectPreflightQc(exportWorld.scene, project);
 
         const rendererDiagnostics: RendererDiagnostics = buildFinalExportDiagnostics({
           renderer: exportRenderer,
@@ -849,6 +888,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             const frameBytes = new Uint8Array(await blob.arrayBuffer());
             batch.push({ seqIndex: seq, bytes: frameBytes });
 
+            if (seq % 2 === 1) {
+              await new Promise((r) => setTimeout(r, 0));
+            }
             if (batch.length >= BATCH_SIZE || seq === range.frameCount - 1) {
               await flushBatch(batch);
               batch = [];
@@ -919,7 +961,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           exportPostPipeline.dispose();
           exportWorld.dispose();
           exportAssetManager.dispose();
-          exportEnvTex.dispose();
+          exportEnvTex?.dispose();
           exportRenderer.dispose();
           exportRenderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext();
           eng.exportBusy = false;

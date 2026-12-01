@@ -174,7 +174,9 @@ export class ProceduralSoundEngine {
         cue.generator === 'harbor_winter_wind' ||
         cue.generator === 'cobble_street_ambience' ||
         cue.generator === 'wagon_wheels' ||
-        cue.generator === 'viscous_struggle_foley'
+        cue.generator === 'viscous_struggle_foley' ||
+        cue.generator === 'lighthouse_cabinet_creak' ||
+        cue.generator === 'lighthouse_burner_ignite'
       ) {
         windSum += level;
       } else if (
@@ -185,7 +187,10 @@ export class ProceduralSoundEngine {
         cue.generator === 'steel_rupture_blast' ||
         cue.generator === 'molasses_surge_roar' ||
         cue.generator === 'timber_steel_crash' ||
-        cue.generator === 'verdict_gavel_impact'
+        cue.generator === 'verdict_gavel_impact' ||
+        cue.generator === 'lighthouse_generator_fail' ||
+        cue.generator === 'lighthouse_crank_ratchet' ||
+        cue.generator === 'lighthouse_diesel_chug'
       ) {
         rumbleSum += level;
       } else if (cue.generator === 'stratospheric_air' || cue.generator === 'crystal_chime') {

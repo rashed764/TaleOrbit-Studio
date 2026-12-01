@@ -26,7 +26,13 @@ export type ProceduralGeneratorId =
   | 'viscous_struggle_foley'
   | 'verdict_gavel_impact'
   | 'somber_brass_drone'
-  | 'elegy_c_minor_pad';
+  | 'elegy_c_minor_pad'
+  // The Lighthouse Keeper Nobody Respected generators
+  | 'lighthouse_generator_fail'
+  | 'lighthouse_cabinet_creak'
+  | 'lighthouse_burner_ignite'
+  | 'lighthouse_crank_ratchet'
+  | 'lighthouse_diesel_chug';
 
 export interface AudioCue {
   id: string;
@@ -647,6 +653,49 @@ export function renderProceduralMixToPcm(
           sample = (s1 + s1b + s2 + s3) * 0.22;
           break;
         }
+        case 'lighthouse_generator_fail': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const breakerClunk = dt < 0.16 ? Math.sin(dt * 2 * Math.PI * 145) * Math.exp(-dt * 18) * 0.85 : 0;
+          const spinFreq = 165 * Math.exp(-dt * 1.9) + 28;
+          const motorWhine = Math.sin(dt * 2 * Math.PI * spinFreq) * Math.exp(-dt * 1.15) * 0.55;
+          lpState += 0.08 * (noiseSample - lpState);
+          sample = breakerClunk + motorWhine + lpState * Math.exp(-dt * 1.4) * 0.65;
+          break;
+        }
+        case 'lighthouse_cabinet_creak': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const creakSweep = 210 + Math.sin(dt * 5.2) * 55 + dt * 32;
+          const woodStick = Math.sin(dt * 2 * Math.PI * creakSweep) * (0.5 + 0.5 * Math.sin(dt * 24));
+          lpState += 0.14 * (noiseSample - lpState);
+          sample = (woodStick * 0.42 + lpState * 0.55) * Math.exp(-dt * 0.65);
+          break;
+        }
+        case 'lighthouse_burner_ignite': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const hissEnv = dt < 0.45 ? 1.0 : Math.exp(-(dt - 0.45) * 2.2);
+          const whooshIgnite = dt > 0.38 ? Math.exp(-(dt - 0.38) * 1.8) * Math.sin((dt - 0.38) * 2 * Math.PI * 78) * 0.65 : 0;
+          const hp = noiseSample - lpState;
+          lpState += 0.22 * (noiseSample - lpState);
+          sample = hp * 1.35 * hissEnv + whooshIgnite + lpState * 0.8 * hissEnv;
+          break;
+        }
+        case 'lighthouse_crank_ratchet': {
+          const dt = Math.max(0, absTime - cue.startSec);
+          const rate = 3.2 + Math.min(4.0, dt * 1.1);
+          const toothPhase = (dt * rate) % 1;
+          const click = Math.exp(-toothPhase * 22) * Math.sin(toothPhase * 2 * Math.PI * 640);
+          const gearHum = Math.sin(dt * 2 * Math.PI * 110) * 0.22;
+          lpState += 0.12 * (noiseSample - lpState);
+          sample = click * 0.68 + gearHum + lpState * 0.45;
+          break;
+        }
+        case 'lighthouse_diesel_chug': {
+          const pulse = Math.pow(0.5 + 0.5 * Math.sin(absTime * 2 * Math.PI * 7.5), 2.5);
+          const piston = Math.sin(absTime * 2 * Math.PI * 56) * (0.45 + 0.55 * pulse);
+          lpState += 0.05 * (noiseSample - lpState);
+          sample = (piston * 0.68 + lpState * 0.9) * 0.72;
+          break;
+        }
         default:
           sample = 0;
       }
@@ -735,6 +784,7 @@ export function buildAudioMixReport(
     narrationFileExists: boolean;
     renderedBed: RenderedProceduralAudio | null;
     narrationSourcePath?: string;
+    includedFileCueIds?: string[];
   },
 ): AudioMixReport {
   const endSec = options.startSec + options.durationSec;
@@ -750,10 +800,17 @@ export function buildAudioMixReport(
 
     if (options.includeAudio) {
       if (cue.sourceKind === 'FILE') {
-        included = options.narrationFileExists;
-        reason = included
-          ? 'Included as primary narration stem'
-          : 'ERROR: Narration source asset missing on disk';
+        if (cue.trackType === 'NARRATION') {
+          included = options.narrationFileExists;
+          reason = included
+            ? 'Included as primary narration stem'
+            : 'ERROR: Narration source asset missing on disk';
+        } else {
+          included = Boolean(options.includedFileCueIds?.includes(cue.id));
+          reason = included
+            ? 'Mixed from license-cleared prepared audio asset via FFmpeg'
+            : 'ERROR: Prepared SFX/ambience asset not found or omitted from mix';
+        }
       } else {
         included = Boolean(options.renderedBed && options.renderedBed.includedCueIds.includes(cue.id));
         reason = included

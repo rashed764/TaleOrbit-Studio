@@ -90,6 +90,7 @@ export interface ExportProjectLike {
   fps?: number;
   scenes?: readonly { id: SceneId; startFrame: number; endFrame: number }[];
   totalFrames?: number;
+  defaultFilename?: string;
 }
 
 export function buildExportRange(
@@ -124,11 +125,17 @@ export function buildExportRange(
   };
 }
 
-export function buildExportFilename(config: ExportConfig, _project?: ExportProjectLike): string {
+export function buildExportFilename(config: ExportConfig, project?: ExportProjectLike): string {
   const preset = EXPORT_PRESETS[config.presetId];
   const resTag = `${preset.width}x${preset.height}`;
   if (config.scope === 'scene') {
     return `taleorbit_scene_${config.sceneId}_${resTag}_v2.mp4`;
+  }
+  if (project?.defaultFilename) {
+    if (config.presetId === 'master_1080') {
+      return project.defaultFilename;
+    }
+    return project.defaultFilename.replace(/\.mp4$/i, `_${resTag}.mp4`);
   }
   if (config.presetId === 'master_1080') {
     return 'The_Summer_That_Never_Came_TALEORBIT_v2.mp4';

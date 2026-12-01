@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { drawFarmerChar01 } from './character2d';
 import { TALEORBIT_INK } from './continuity';
+import {
+  drawBoatCrewChar03,
+  drawCoastalGulls2d,
+  drawLighthouseKeeperChar01,
+  drawTownspersonChar02,
+} from './lighthouseCharacters2d';
+import type { LighthouseWorldHandles } from './lighthouseWorld';
 import { VIDEO_HEIGHT, VIDEO_WIDTH, smoothstep, type TimelineEvaluation } from './timeline';
 import type { WorldHandles } from './worldBuilder';
 
@@ -131,7 +138,59 @@ export function renderPreparedOverlay2dLayer(
     targetCtx.fillRect(0, 0, w, h);
   }
 
-  if (world.charVisible) {
+  if ('isLighthouseWorld' in world && (world as LighthouseWorldHandles).isLighthouseWorld) {
+    const lhWorld = world as LighthouseWorldHandles;
+    const subShot = lhWorld.subShotLabel;
+
+    // 2D coastal seagulls strictly 2D per CHARACTER_REQUIREMENTS.md
+    if (subShot === '02A_HARBOR_MOCKERY' || subShot === '02B_TOWER_STOIC') {
+      drawCoastalGulls2d(targetCtx, ev.timeSec, 0.65, w);
+    } else if (subShot === '08A_SUNRISE_HARBOR' || subShot === '08B_SUNRISE_KEEPER_PROMISE') {
+      drawCoastalGulls2d(targetCtx, ev.timeSec, 0.85, w);
+    }
+
+    // Project and depth-sort visible 2D character slots (furthest first)
+    const projected: Array<{
+      slot: LighthouseWorldHandles['characterSlots'][number];
+      sx: number;
+      sy: number;
+      camDist: number;
+    }> = [];
+
+    for (const slot of lhWorld.characterSlots) {
+      if (!slot.visible) continue;
+      _proj.set(slot.worldPos[0], slot.worldPos[1], slot.worldPos[2]);
+      const camDist = world.camera.position.distanceTo(_proj);
+      _proj.project(world.camera);
+      if (_proj.z >= 1 || _proj.z < -1) continue;
+      const sx = (_proj.x * 0.5 + 0.5) * w;
+      const sy = (-_proj.y * 0.5 + 0.5) * h;
+      projected.push({ slot, sx, sy, camDist });
+    }
+
+    projected.sort((a, b) => b.camDist - a.camDist);
+
+    for (const item of projected) {
+      const { slot, sx, sy, camDist } = item;
+      const scale = THREE.MathUtils.clamp(9.4 / Math.max(2.2, camDist), 0.25, 2.25) * slot.scaleMult;
+      const placement = { screenX: sx, screenY: sy, scale };
+      if (slot.role === 'CHAR-01') {
+        drawLighthouseKeeperChar01(targetCtx, placement, ev.timeSec, slot);
+      } else if (slot.role === 'CHAR-02') {
+        drawTownspersonChar02(targetCtx, placement, ev.timeSec, slot);
+      } else {
+        drawBoatCrewChar03(targetCtx, placement, ev.timeSec, slot);
+      }
+    }
+
+    // Subtle Beat 4 lightning screen flash veil
+    if (lhWorld.lightningFlashAlpha > 0.01) {
+      targetCtx.save();
+      targetCtx.fillStyle = `rgba(225, 240, 255, ${Math.min(0.46, lhWorld.lightningFlashAlpha * 0.42)})`;
+      targetCtx.fillRect(0, 0, w, h);
+      targetCtx.restore();
+    }
+  } else if (world.charVisible) {
     _proj.copy(world.charAnchorWorld).project(world.camera);
     if (_proj.z < 1) {
       const sx = (_proj.x * 0.5 + 0.5) * w;
