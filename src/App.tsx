@@ -1,4 +1,4 @@
-import { BookOpen, Film, FolderOpen } from 'lucide-react';
+import { BookOpen, Film, FolderOpen, PlayCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EMPTY_PROJECT_SHELL,
@@ -108,6 +108,43 @@ export default function App() {
     mode: 'hardware_webgl' | 'software_gl';
     gpu: string;
   } | null>(null);
+  const [latestRender, setLatestRender] = useState<{
+    filename: string;
+    bytes: number;
+    previewUrl: string;
+    downloadUrl: string;
+  } | null>(null);
+  const [previewMode, setPreviewMode] = useState<'stage' | 'mp4'>('stage');
+
+  const refreshLatestRender = useCallback(async () => {
+    try {
+      const res = await fetch('/api/renders/latest');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        available?: boolean;
+        filename?: string;
+        bytes?: number;
+        previewUrl?: string;
+        downloadUrl?: string;
+      };
+      if (data.available && data.previewUrl && data.filename) {
+        setLatestRender({
+          filename: data.filename,
+          bytes: data.bytes ?? 0,
+          previewUrl: data.previewUrl,
+          downloadUrl: data.downloadUrl ?? data.previewUrl,
+        });
+      } else {
+        setLatestRender(null);
+      }
+    } catch {
+      // ignore optional latest-render probe failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLatestRender();
+  }, [refreshLatestRender]);
 
   const loadPreparedProject = useCallback(async (
     rawProjectId: string,
@@ -265,6 +302,7 @@ export default function App() {
     try {
       const res = await stageRef.current.exportMp4(exportConfig, setExportProgress, ac.signal);
       setExportResult(res);
+      void refreshLatestRender();
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setExportError((err as Error).message || 'MP4 export failed');
@@ -444,6 +482,23 @@ export default function App() {
             <BookOpen className="w-3.5 h-3.5" />
             <span>Bible</span>
           </button>
+          {latestRender && !activeProject.isEmpty && (
+            <button
+              type="button"
+              onClick={() => {
+                setPlaying(false);
+                setPreviewMode((prev) => (prev === 'mp4' ? 'stage' : 'mp4'));
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                previewMode === 'mp4'
+                  ? 'border-[#D97736] bg-[#D97736]/15 text-[#FAF4EC]'
+                  : 'border-[#2A303C] bg-[#161B24] text-[#E2DDD3] hover:text-white'
+              }`}
+            >
+              <PlayCircle className="w-3.5 h-3.5 text-[#E9BE72]" />
+              <span>{previewMode === 'mp4' ? 'Live Stage' : 'Rendered MP4'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleOpenExportModal}
@@ -490,6 +545,17 @@ export default function App() {
                 Retry
               </button>
             </div>
+          </div>
+        ) : previewMode === 'mp4' && latestRender ? (
+          <div className="relative flex items-center justify-center w-full h-full">
+            <video
+              data-testid="preview-rendered-mp4"
+              src={latestRender.previewUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="aspect-[9/16] h-full max-h-[calc(100vh-220px)] w-auto rounded-xl border border-[#2A303C] bg-black shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+            />
           </div>
         ) : (
           <CinemaStage

@@ -26,6 +26,8 @@ export interface LighthouseWorldHandles extends PreparedWorldHandles {
   characterSlots: LighthouseCharacterSlot[];
   lightningFlashAlpha: number;
   beamOverlayIntensity: number;
+  beaconWorldPos: [number, number, number];
+  beamTargetWorldPos: [number, number, number];
   subShotLabel: string;
 }
 
@@ -432,6 +434,8 @@ export function buildLighthouseWorld(
     characterSlots: [],
     lightningFlashAlpha: 0,
     beamOverlayIntensity: 0,
+    beaconWorldPos: [-0.43, 13.0, -14.39],
+    beamTargetWorldPos: [0, 8.0, 8.0],
     subShotLabel: '01A_ESTABLISH_NIGHT',
 
     updateForEvaluation(ev: TimelineEvaluation) {
@@ -641,6 +645,14 @@ export function buildLighthouseWorld(
             : t * 0.65;
       beamSpinGroup.rotation.y = sweepAzimuth;
       handles.beamOverlayIntensity = beamStrength;
+      beamSpinGroup.updateMatrixWorld(true);
+      handles.beaconWorldPos = [
+        beaconAnchorGroup.position.x,
+        beaconAnchorGroup.position.y,
+        beaconAnchorGroup.position.z,
+      ];
+      beamSpotTarget.getWorldPosition(_tmpVec);
+      handles.beamTargetWorldPos = [_tmpVec.x, _tmpVec.y, _tmpVec.z];
 
       if (bldg01Node) {
         setEmissiveByMaterialName(bldg01Node, 'BeaconCoreDummy', beaconCoreGlow);
@@ -1446,6 +1458,9 @@ export function buildLighthouseWorld(
       env02Node = env02;
       env02.position.set(0, -0.22, -10.5);
       env02.scale.setScalar(0.75);
+      env02.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.castShadow = false;
+      });
       for (const wName of ['WaveCrest_1', 'WaveCrest_2', 'WaveCrest_3', 'WaveCrest_4']) {
         const w = findChildByName(env02, wName);
         if (w) waveCrests.push(w);
@@ -1459,6 +1474,12 @@ export function buildLighthouseWorld(
       env03Node = env03;
       env03.position.set(-0.4, 9.8, -17.6);
       env03.scale.setScalar(0.95);
+      env03.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = false;
+          o.receiveShadow = false;
+        }
+      });
       lightningPivot = findChildByName(env03, 'LightningFlashPivot');
       for (let r = 1; r <= 14; r++) {
         const drop = findChildByName(env03, `RainDrop_${r}`);

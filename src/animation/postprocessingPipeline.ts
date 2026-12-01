@@ -16,6 +16,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import * as THREE from 'three';
+import { probeGlRendererInfo } from './qualityProfiles';
 import type { SceneId, TimelineEvaluation } from './timeline';
 
 export interface PostprocessingOverrides {
@@ -298,8 +299,10 @@ export function createTaleorbitPostPipeline(
   },
 ): TaleorbitPostPipeline {
   const resolvedPresets = options?.postPresets ?? SHOT_POST_PRESETS;
+  const isSoftwareGl =
+    probeGlRendererInfo(renderer.getContext() as WebGL2RenderingContext | null).mode === 'software_gl';
   const composer = new EffectComposer(renderer, {
-    frameBufferType: THREE.HalfFloatType,
+    frameBufferType: isSoftwareGl ? THREE.UnsignedByteType : THREE.HalfFloatType,
     multisampling: 0,
   });
 
@@ -329,6 +332,7 @@ export function createTaleorbitPostPipeline(
     luminanceSmoothing: 0.22,
     intensity: 0.95,
     mipmapBlur: true,
+    resolutionScale: isSoftwareGl ? 0.25 : 0.5,
   });
   bloomEffect.ignoreBackground = true;
   if (options?.bloomObjects) {

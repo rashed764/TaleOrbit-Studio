@@ -670,10 +670,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
         // Dedicated final_master WebGLRenderer so preview/software-GL downgrades never leak into final export
         const finalProfile = QUALITY_PROFILES.final_master;
+        const previewIsSoftwareGl =
+          probeGlRendererInfo(eng.renderer.getContext() as WebGL2RenderingContext | null).mode ===
+          'software_gl';
         const exportWebglCanvas = document.createElement('canvas');
         const exportRenderer = new THREE.WebGLRenderer({
           canvas: exportWebglCanvas,
-          antialias: finalProfile.antialias,
+          antialias: previewIsSoftwareGl ? false : finalProfile.antialias,
           powerPreference: 'high-performance',
           preserveDrawingBuffer: false,
         });
@@ -683,7 +686,9 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         exportRenderer.toneMapping = THREE.ACESFilmicToneMapping;
         exportRenderer.toneMappingExposure = finalProfile.toneMappingExposure;
         exportRenderer.shadowMap.enabled = finalProfile.shadowMapEnabled;
-        exportRenderer.shadowMap.type = THREE.PCFShadowMap;
+        exportRenderer.shadowMap.type = previewIsSoftwareGl
+          ? THREE.BasicShadowMap
+          : THREE.PCFShadowMap;
 
         const exportAssetManager = new AssetPipelineManager();
         const exportEnvTex =
@@ -752,13 +757,16 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
         const fxOverrides: PostprocessingOverrides = {
           ...DEFAULT_POSTPROCESSING_OVERRIDES,
-          enabled: fxEnabled,
+          enabled: fxEnabled && !previewIsSoftwareGl,
           ao: !exportIsSoftwareGl,
           dof: !exportIsSoftwareGl,
           smaa: !exportIsSoftwareGl,
         };
         const sampleEv = evalFrame(range.startFrame);
-        const activeEffects = exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
+        const activeEffects =
+          fxEnabled && previewIsSoftwareGl
+            ? ['ACES_FILMIC', '2D_VOLUMETRIC_BLOOM', 'VIGNETTE']
+            : exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
         const preflightQc = buildProjectPreflightQc(exportWorld.scene, project);
 
         const rendererDiagnostics: RendererDiagnostics = buildFinalExportDiagnostics({
@@ -781,6 +789,18 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         try {
           if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
+          const sliceCfg = (
+            window as unknown as {
+              __TALEORBIT_EXPORT_SLICE?: {
+                sessionId?: string;
+                startSeq?: number;
+                endSeq?: number;
+                skipStart?: boolean;
+                skipFinish?: boolean;
+              };
+            }
+          ).__TALEORBIT_EXPORT_SLICE;
+
           onProgress({
             pct: 1,
             status: 'Creating server render session & running preflight QC...',
@@ -791,28 +811,32 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             etaSec: 0,
           });
 
-          const startRes = await fetch('/api/export/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal,
-            body: JSON.stringify({
-              projectId: project.id,
-              startFrame: range.startFrame,
-              endFrame: range.endFrame,
-              width: preset.width,
-              height: preset.height,
-              fps: project.fps,
-              crf: preset.crf,
-              includeAudio: exportIncludesAudio,
-              filename,
-              rendererDiagnostics,
-              preflightQc,
-            }),
-          });
-          if (!startRes.ok) throw new Error('Failed to start MP4 export session');
-          const { sessionId } = (await startRes.json()) as { sessionId: string };
+          let sessionId = sliceCfg?.sessionId ?? '';
+          if (!sliceCfg?.skipStart || !sessionId) {
+            const startRes = await fetch('/api/export/start', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal,
+              body: JSON.stringify({
+                sessionId: sliceCfg?.sessionId,
+                projectId: project.id,
+                startFrame: range.startFrame,
+                endFrame: range.endFrame,
+                width: preset.width,
+                height: preset.height,
+                fps: project.fps,
+                crf: preset.crf,
+                includeAudio: exportIncludesAudio,
+                filename,
+                rendererDiagnostics,
+                preflightQc,
+              }),
+            });
+            if (!startRes.ok) throw new Error('Failed to start MP4 export session');
+            sessionId = ((await startRes.json()) as { sessionId: string }).sessionId;
+          }
 
-          const BATCH_SIZE = 12;
+          const BATCH_SIZE = 4;
           let batch: PackedFrameItem[] = [];
 
           const flushBatch = async (items: PackedFrameItem[]) => {
@@ -834,7 +858,11 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             }
           };
 
-          for (let seq = 0; seq < range.frameCount; seq++) {
+          const seqStart = Math.max(0, sliceCfg?.startSeq ?? 0);
+          const seqEnd = Math.min(range.frameCount - 1, sliceCfg?.endSeq ?? range.frameCount - 1);
+          const sliceTotal = Math.max(1, seqEnd - seqStart + 1);
+
+          for (let seq = seqStart; seq <= seqEnd; seq++) {
             if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
             const absFrame = range.startFrame + seq;
             if (preparedDetail) {
@@ -854,7 +882,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
                 {
                   showSubtitles: config.includeSubtitles,
                   showLabels: config.includeLabels,
-                  skipVignette: fxEnabled,
+                  skipVignette: fxOverrides.enabled,
                 },
               );
             } else {
@@ -870,7 +898,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
               renderOverlay2dLayer(eng.overlayCtx, exportWorld as WorldHandles, ev, {
                 showSubtitles: config.includeSubtitles,
                 showLabels: config.includeLabels,
-                skipVignette: fxEnabled,
+                skipVignette: fxOverrides.enabled,
               });
             }
             renderCompositeFrame(
@@ -888,26 +916,24 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             const frameBytes = new Uint8Array(await blob.arrayBuffer());
             batch.push({ seqIndex: seq, bytes: frameBytes });
 
-            if (seq % 2 === 1) {
-              await new Promise((r) => setTimeout(r, 0));
-            }
-            if (batch.length >= BATCH_SIZE || seq === range.frameCount - 1) {
+            await new Promise((r) => setTimeout(r, 0));
+            if (batch.length >= BATCH_SIZE || seq === seqEnd) {
               await flushBatch(batch);
               batch = [];
 
-              const doneCount = seq + 1;
+              const doneCount = seq - seqStart + 1;
               const elapsedSec = Math.max(0.05, (performance.now() - renderStartPerf) / 1000);
               const currentFps = doneCount / elapsedSec;
-              const remaining = Math.max(0, range.frameCount - doneCount);
+              const remaining = Math.max(0, sliceTotal - doneCount);
               const etaSec = currentFps > 0 ? remaining / currentFps : 0;
-              const pct = Math.max(2, Math.round((doneCount / range.frameCount) * 86));
+              const pct = Math.max(2, Math.round((doneCount / sliceTotal) * 86));
 
               onProgress({
                 pct,
-                status: `Rendering & packing frames (${doneCount} / ${range.frameCount})`,
+                status: `Rendering & packing frames (${doneCount} / ${sliceTotal})`,
                 phase: 'rendering',
                 renderedFrames: doneCount,
-                totalFrames: range.frameCount,
+                totalFrames: sliceTotal,
                 fps: currentFps,
                 etaSec,
               });
@@ -917,6 +943,21 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           }
 
           if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
+
+          if (sliceCfg?.skipFinish) {
+            return {
+              sessionId,
+              downloadUrl: `/api/export/download/${sessionId}`,
+              previewUrl: `/api/export/download/${sessionId}?inline=1`,
+              filename,
+              bytes: 0,
+              durationSec: range.durationSec,
+              frameCount: range.frameCount,
+              width: preset.width,
+              height: preset.height,
+              fps: project.fps,
+            };
+          }
 
           onProgress({
             pct: 90,

@@ -390,7 +390,14 @@ async function startServer(): Promise<void> {
       const rawName = String(body.filename || proj.defaultFilename);
       const filename = SAFE_FILENAME_RE.test(rawName) ? rawName : proj.defaultFilename;
 
-      const sessionId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      const rawBody = req.body as Record<string, unknown>;
+      const requestedSessionId =
+        typeof rawBody.sessionId === 'string' && SESSION_RE.test(rawBody.sessionId)
+          ? rawBody.sessionId
+          : null;
+      const sessionId =
+        requestedSessionId ??
+        `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
       const dir = getSessionDir(sessionId);
       fs.mkdirSync(dir, { recursive: true });
 
@@ -1142,11 +1149,63 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Prepared package file was not found.' });
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'public, max-age=300');
       res.sendFile(filePath);
     } catch (err) {
       sendPreparedError(res, err);
     }
+  });
+
+  app.get('/api/renders/latest', (_req, res) => {
+    try {
+      const rendersDir = path.resolve(process.cwd(), 'renders');
+      if (!fs.existsSync(rendersDir)) {
+        res.json({ available: false });
+        return;
+      }
+      const mp4s = fs
+        .readdirSync(rendersDir)
+        .filter((f) => f.endsWith('.mp4') && SAFE_FILENAME_RE.test(f))
+        .map((f) => {
+          const full = path.join(rendersDir, f);
+          const stat = fs.statSync(full);
+          return { filename: f, bytes: stat.size, mtimeMs: stat.mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      if (mp4s.length === 0) {
+        res.json({ available: false });
+        return;
+      }
+      const latest = mp4s[0];
+      res.json({
+        available: true,
+        filename: latest.filename,
+        bytes: latest.bytes,
+        previewUrl: `/api/renders/file/${encodeURIComponent(latest.filename)}?inline=1`,
+        downloadUrl: `/api/renders/file/${encodeURIComponent(latest.filename)}`,
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/renders/file/:filename', (req, res) => {
+    const rawName = String(req.params.filename || '');
+    if (!SAFE_FILENAME_RE.test(rawName) || !rawName.endsWith('.mp4')) {
+      res.status(400).json({ error: 'Invalid render filename' });
+      return;
+    }
+    const filePath = path.resolve(process.cwd(), 'renders', rawName);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Rendered MP4 not found' });
+      return;
+    }
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader(
+      'Content-Disposition',
+      req.query.inline === '1' ? `inline; filename="${rawName}"` : `attachment; filename="${rawName}"`,
+    );
+    res.sendFile(filePath);
   });
 
   const projectFileWriter = new ProjectFileWriter(process.cwd());
@@ -1155,7 +1214,7 @@ async function startServer(): Promise<void> {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

@@ -183,6 +183,54 @@ export function renderPreparedOverlay2dLayer(
       }
     }
 
+    // 2D atmospheric golden lantern & sweeping beam bloom when EffectComposer bloom is bypassed
+    if (!opts.skipVignette && lhWorld.beamOverlayIntensity > 0.08 && subShot !== '05A_CABINET_OPEN' && subShot !== '05B_OIL_LAMP_AND_GEARS' && subShot !== '05C_LIGHTING_FLAME') {
+      _proj.set(lhWorld.beaconWorldPos[0], lhWorld.beaconWorldPos[1], lhWorld.beaconWorldPos[2]).project(world.camera);
+      if (_proj.z < 1 && _proj.z > -1) {
+        const bx = (_proj.x * 0.5 + 0.5) * w;
+        const by = (-_proj.y * 0.5 + 0.5) * h;
+        const glowAmt = Math.min(1.0, lhWorld.beamOverlayIntensity);
+        targetCtx.save();
+        targetCtx.globalCompositeOperation = 'screen';
+        const haloR = (subShot.startsWith('06') || subShot.startsWith('07') ? 420 : 210) * (0.7 + glowAmt * 0.35);
+        const lanternGrad = targetCtx.createRadialGradient(bx, by, 14, bx, by, haloR);
+        lanternGrad.addColorStop(0, `rgba(255, 244, 195, ${(0.55 * glowAmt).toFixed(3)})`);
+        lanternGrad.addColorStop(0.28, `rgba(246, 178, 62, ${(0.32 * glowAmt).toFixed(3)})`);
+        lanternGrad.addColorStop(0.68, `rgba(218, 122, 34, ${(0.12 * glowAmt).toFixed(3)})`);
+        lanternGrad.addColorStop(1, 'rgba(218, 122, 34, 0)');
+        targetCtx.fillStyle = lanternGrad;
+        targetCtx.fillRect(bx - haloR, by - haloR, haloR * 2, haloR * 2);
+
+        if (subShot.startsWith('06') || subShot.startsWith('07')) {
+          _proj.set(lhWorld.beamTargetWorldPos[0], lhWorld.beamTargetWorldPos[1], lhWorld.beamTargetWorldPos[2]).project(world.camera);
+          const tx = (_proj.x * 0.5 + 0.5) * w;
+          const ty = (-_proj.y * 0.5 + 0.5) * h;
+          const dx = tx - bx;
+          const dy = ty - by;
+          const len = Math.max(120, Math.hypot(dx, dy));
+          const ux = dx / len;
+          const uy = dy / len;
+          const px = -uy;
+          const py = ux;
+          const reach = Math.max(len * 1.4, w * 0.95);
+          const flareHalf = reach * 0.24;
+          const beamGrad = targetCtx.createLinearGradient(bx, by, bx + ux * reach, by + uy * reach);
+          beamGrad.addColorStop(0, `rgba(255, 236, 160, ${(0.34 * glowAmt).toFixed(3)})`);
+          beamGrad.addColorStop(0.45, `rgba(245, 174, 58, ${(0.16 * glowAmt).toFixed(3)})`);
+          beamGrad.addColorStop(1, 'rgba(245, 174, 58, 0)');
+          targetCtx.fillStyle = beamGrad;
+          targetCtx.beginPath();
+          targetCtx.moveTo(bx + px * 16, by + py * 16);
+          targetCtx.lineTo(bx + ux * reach + px * flareHalf, by + uy * reach + py * flareHalf);
+          targetCtx.lineTo(bx + ux * reach - px * flareHalf, by + uy * reach - py * flareHalf);
+          targetCtx.lineTo(bx - px * 16, by - py * 16);
+          targetCtx.closePath();
+          targetCtx.fill();
+        }
+        targetCtx.restore();
+      }
+    }
+
     // Subtle Beat 4 lightning screen flash veil
     if (lhWorld.lightningFlashAlpha > 0.01) {
       targetCtx.save();
