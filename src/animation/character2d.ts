@@ -12,27 +12,40 @@ export interface ProjectedCharacterPose {
  * with #351f22 ink outlines, locked proportions, and fixed waistcoat/shirt/trousers palette.
  * LIP_SYNC is strictly NONE (off-screen narrator exposition mode).
  */
+export interface FarmerCharacterOptions {
+  /** Use the locked neutral standing pose for prepared/imported projects. */
+  neutral?: boolean;
+}
+
 export function drawFarmerChar01(
   ctx: CanvasRenderingContext2D,
   pose: ProjectedCharacterPose,
   ev: TimelineEvaluation,
+  options: FarmerCharacterOptions = {},
 ): void {
   const { screenX, screenY, scale } = pose;
   const char = CHARACTER_BIBLE['CHAR-01'];
   const pal = char.palette;
   const { scene, sceneProgress, frame, coldFactor } = ev;
   const t = frame / 30;
+  const neutral = options.neutral === true;
 
   // Determine character action state
-  const isPlanting = scene.id === '01' && sceneProgress < 0.52;
-  const isCatchingSnow = scene.id === '01' && sceneProgress >= 0.52;
-  const isInspecting = scene.id === '03';
-  const isShivering = scene.id === '09';
+  const isPlanting = !neutral && scene.id === '01' && sceneProgress < 0.52;
+  const isCatchingSnow = !neutral && scene.id === '01' && sceneProgress >= 0.52;
+  const isInspecting = !neutral && scene.id === '03';
+  const isShivering = !neutral && scene.id === '09';
 
   const shiverX = isShivering ? Math.sin(frame * 1.4) * 3.2 : 0;
   const shiverY = isShivering ? Math.abs(Math.cos(frame * 1.4)) * 1.5 : 0;
-  const bendAngle = isPlanting ? 0.32 + Math.sin(t * 4.2) * 0.14 : isInspecting ? 0.15 : 0.04;
-  const blink = (frame % 115) > 110;
+  const bendAngle = neutral
+    ? 0.035
+    : isPlanting
+      ? 0.32 + Math.sin(t * 4.2) * 0.14
+      : isInspecting
+        ? 0.15
+        : 0.04;
+  const blink = neutral ? false : (frame % 115) > 110;
 
   ctx.save();
   ctx.translate(screenX + shiverX, screenY + shiverY);
@@ -135,7 +148,7 @@ export function drawFarmerChar01(
   }
 
   // Cold scarf added ONLY in cold scenes (03, 09) while keeping waistcoat/shirt unchanged
-  if (coldFactor > 0.65 && (scene.id === '03' || scene.id === '09')) {
+  if (!neutral && coldFactor > 0.65 && (scene.id === '03' || scene.id === '09')) {
     ctx.beginPath();
     ctx.roundRect(-20, -67, 40, 14, 7);
     ctx.fillStyle = pal.scarfCold;

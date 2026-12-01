@@ -23,9 +23,15 @@ import {
   type SceneDefinition,
   type SubtitleCue,
 } from './timeline';
+import type { PreparedProjectDetail } from './preparedProject';
+import { isPreparedProjectUrlId } from './preparedProject';
 import type { WorldHandles } from './worldBuilder';
 
-export type StudioProjectId = 'empty_shell' | 'summer_1816' | 'molasses_1919';
+export type StudioProjectId =
+  | 'empty_shell'
+  | 'summer_1816'
+  | 'molasses_1919'
+  | `prepared_${string}`;
 
 /**
  * Active Studio project slot. Currently loaded with the autonomous 1919
@@ -47,6 +53,8 @@ export interface ActiveProjectDescriptor {
   audioSrc: string | null;
   audioCues: AudioCue[];
   defaultFilename: string;
+  /** Present only for packages imported from the Session 1 preparation workflow. */
+  prepared?: PreparedProjectDetail;
 }
 
 export const EMPTY_PROJECT_SHELL: ActiveProjectDescriptor = {
@@ -70,6 +78,9 @@ export function resolveActiveProjectIdFromUrl(): StudioProjectId {
   const param = new URLSearchParams(window.location.search).get('project');
   if (param === 'summer_1816' || param === 'empty_shell' || param === 'molasses_1919') {
     return param;
+  }
+  if (param && isPreparedProjectUrlId(param)) {
+    return param as StudioProjectId;
   }
   return ACTIVE_PROJECT_ID;
 }
@@ -140,7 +151,7 @@ function disposeMaterialAndTextures(mat: THREE.Material): void {
 /**
  * Thoroughly disposes geometries, materials, textures, and child nodes of a Three.js Scene.
  */
-export function disposeThreeSceneGraph(scene: THREE.Scene): void {
+export function disposeThreeSceneGraph(scene: THREE.Object3D): void {
   scene.traverse((obj) => {
     const meshLike = obj as unknown as {
       geometry?: THREE.BufferGeometry;
@@ -157,7 +168,7 @@ export function disposeThreeSceneGraph(scene: THREE.Scene): void {
       disposeMaterialAndTextures(meshLike.material);
     }
   });
-  if (scene.environment instanceof THREE.Texture) {
+  if (scene instanceof THREE.Scene && scene.environment instanceof THREE.Texture) {
     scene.environment.dispose();
     scene.environment = null;
   }

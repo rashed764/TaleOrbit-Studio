@@ -46,6 +46,18 @@ import {
   formatFactMapMarkdown,
 } from './src/animation/provenance';
 import type { PreflightQcSummary } from './src/animation/qcChecks';
+import {
+  PREPARED_ART_DIRECTION,
+  isPreparedProjectUrlId,
+  preparedFilename,
+  preparedProjectIdFromUrlId,
+  preparedTimelineMarkdown,
+  type PreparedProjectDetail,
+} from './src/animation/preparedProject';
+import {
+  PreparedProjectStoreError,
+  preparedProjectStore,
+} from './src/animation/preparedProjectStore';
 import type { RendererDiagnostics } from './src/animation/qualityProfiles';
 import { formatDesignDecisionsMarkdown } from './src/animation/shotDesign';
 import {
@@ -72,9 +84,12 @@ const SESSION_RE = /^[a-zA-Z0-9_-]{8,48}$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_.-]{4,100}$/;
 
 interface ServerProjectConfig {
-  projectId: Exclude<StudioProjectId, 'empty_shell'>;
+  projectId: string;
   projectTitle: string;
-  audioRel: string;
+  /** Project-relative narration path recorded in diagnostics. */
+  audioRel: string | null;
+  /** Resolved absolute narration path used by FFmpeg. */
+  audioPath: string | null;
   totalFrames: number;
   fps: number;
   durationSec: number;
@@ -87,6 +102,7 @@ interface ServerProjectConfig {
   assetManifestJson: () => string;
   designDecisionsMd: () => string;
   timelineMd: () => string;
+  preparedDetail?: PreparedProjectDetail;
 }
 
 function resolveServerProjectConfig(rawProjectId?: string | null): ServerProjectConfig {
@@ -101,6 +117,7 @@ function resolveServerProjectConfig(rawProjectId?: string | null): ServerProject
       projectId: 'molasses_1919',
       projectTitle: 'TALEORBIT — The Day Boston Drowned in Molasses',
       audioRel: MOLASSES_AUDIO_REL,
+      audioPath: path.resolve(process.cwd(), MOLASSES_AUDIO_REL),
       totalFrames: MOLASSES_TOTAL_FRAMES,
       fps: MOLASSES_FPS,
       durationSec: MOLASSES_DURATION_SEC,
@@ -120,6 +137,7 @@ function resolveServerProjectConfig(rawProjectId?: string | null): ServerProject
     projectId: 'summer_1816',
     projectTitle: 'TALEORBIT — The Summer That Never Came',
     audioRel: SUMMER_AUDIO_REL,
+    audioPath: path.resolve(process.cwd(), SUMMER_AUDIO_REL),
     totalFrames: TOTAL_FRAMES,
     fps: FPS,
     durationSec: DURATION_SEC,
@@ -135,8 +153,81 @@ function resolveServerProjectConfig(rawProjectId?: string | null): ServerProject
   };
 }
 
+function preparedContinuityReport(detail: PreparedProjectDetail): ContinuityAuditReport {
+  const errors = detail.validation.issues
+    .filter((issue) => issue.severity === 'error')
+    .map((issue) => `${issue.code}: ${issue.message}`);
+  return {
+    ok: detail.validation.readiness !== 'BLOCKED',
+    errorCount: errors.length,
+    warningCount: detail.validation.warnings.length,
+    errors,
+    warnings: detail.validation.warnings,
+    checks: [],
+  };
+}
+
+/**
+ * Resolves both the legacy hardcoded projects and file-backed prepared
+ * projects. Prepared projects are read from the store and refuse production
+ * when the licence gate marks the package BLOCKED.
+ */
+async function resolveServerProjectConfigAsync(
+  rawProjectId?: string | null,
+): Promise<ServerProjectConfig> {
+  if (rawProjectId && isPreparedProjectUrlId(rawProjectId)) {
+    const storeId = preparedProjectIdFromUrlId(rawProjectId);
+    if (!storeId) throw new PreparedProjectStoreError('INVALID_PROJECT_ID', 'Invalid prepared project ID.');
+    const detail = await preparedProjectStore.getProject(storeId);
+    if (!detail) {
+      throw new PreparedProjectStoreError('PROJECT_NOT_FOUND', 'Prepared project was not found.');
+    }
+    if (detail.validation.readiness === 'BLOCKED') {
+      throw new PreparedProjectStoreError(
+        'PROJECT_BLOCKED',
+        `Prepared project is BLOCKED and cannot render: ${detail.validation.blockingReasons.join('; ')}`,
+      );
+    }
+    const narrationPath = detail.narration.path
+      ? await preparedProjectStore.getNarrationPath(storeId)
+      : null;
+    const designFallback = [
+      `# ${detail.title} — prepared production handoff`,
+      '',
+      `Art direction: ${PREPARED_ART_DIRECTION}.`,
+      detail.handoffMarkdown
+        ? ''
+        : 'No SESSION_HANDOFF.md was supplied by Session 1. Verify scene intent before publishing.',
+      '',
+      detail.handoffMarkdown ?? '',
+    ].join('\n');
+    return {
+      projectId: rawProjectId,
+      projectTitle: detail.title,
+      audioRel: detail.narration.path,
+      audioPath: narrationPath,
+      totalFrames: detail.timeline.totalFrames,
+      fps: detail.timeline.fps,
+      durationSec: detail.timeline.durationSec,
+      scenes: detail.timeline.scenes,
+      audioCues: [],
+      isSpeakingFn: () => false,
+      defaultFilename: preparedFilename(detail.title),
+      runContinuity: () => preparedContinuityReport(detail),
+      factMapMd: () =>
+        detail.factMapMarkdown
+        ?? '# Fact map\n\nNo RESEARCH_FACT_MAP.md was supplied by Session 1.\n',
+      assetManifestJson: () => `${JSON.stringify(detail.manifest, null, 2)}\n`,
+      designDecisionsMd: () => designFallback,
+      timelineMd: () => preparedTimelineMarkdown(detail),
+      preparedDetail: detail,
+    };
+  }
+  return resolveServerProjectConfig(rawProjectId);
+}
+
 interface SessionMeta {
-  projectId?: StudioProjectId;
+  projectId?: string;
   startFrame: number;
   endFrame: number;
   frameCount: number;
@@ -314,11 +405,11 @@ async function runQcProbes(
 async function startServer(): Promise<void> {
   const app = express();
 
-  app.post('/api/export/start', express.json({ limit: '1mb' }), (req, res) => {
+  app.post('/api/export/start', express.json({ limit: '1mb' }), async (req, res) => {
     try {
       cleanupStaleSessions();
       const body = (req.body ?? {}) as Partial<SessionMeta>;
-      const proj = resolveServerProjectConfig(body.projectId);
+      const proj = await resolveServerProjectConfigAsync(body.projectId);
       const startFrame = Math.max(0, Math.floor(Number(body.startFrame ?? 0)));
       const endFrame = Math.max(
         startFrame,
@@ -358,14 +449,16 @@ async function startServer(): Promise<void> {
       fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
       res.json({ sessionId, meta });
     } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
+      const status =
+        err instanceof PreparedProjectStoreError && err.code === 'PROJECT_BLOCKED' ? 409 : 500;
+      res.status(status).json({ error: (err as Error).message });
     }
   });
 
   app.post(
     '/api/export/batch/:sessionId',
     express.raw({ type: 'application/octet-stream', limit: '32mb' }),
-    (req, res) => {
+    async (req, res) => {
       try {
         const dir = getSessionDir(req.params.sessionId);
         if (!fs.existsSync(dir)) {
@@ -382,7 +475,7 @@ async function startServer(): Promise<void> {
         const meta = fs.existsSync(metaPath)
           ? (JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<SessionMeta>)
           : null;
-        const proj = resolveServerProjectConfig(meta?.projectId);
+        const proj = await resolveServerProjectConfigAsync(meta?.projectId);
         const maxFrameBound = Math.max(meta?.frameCount ?? proj.totalFrames, proj.totalFrames);
 
         const frames = unpackFrameBatch(
@@ -421,7 +514,7 @@ async function startServer(): Promise<void> {
       }
 
       const metaPath = path.join(dir, 'meta.json');
-      const fallbackProj = resolveServerProjectConfig(req.body?.projectId);
+      const fallbackProj = await resolveServerProjectConfigAsync(req.body?.projectId);
       const meta: SessionMeta = fs.existsSync(metaPath)
         ? (JSON.parse(fs.readFileSync(metaPath, 'utf8')) as SessionMeta)
         : {
@@ -437,7 +530,7 @@ async function startServer(): Promise<void> {
             filename: fallbackProj.defaultFilename,
             createdAt: Date.now(),
           };
-      const proj = resolveServerProjectConfig(meta.projectId ?? req.body?.projectId);
+      const proj = await resolveServerProjectConfigAsync(meta.projectId ?? req.body?.projectId);
       meta.projectId = proj.projectId;
       if (req.body?.rendererDiagnostics) {
         meta.rendererDiagnostics = req.body.rendererDiagnostics as RendererDiagnostics;
@@ -453,28 +546,35 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const audioPath = path.resolve(process.cwd(), proj.audioRel);
-      const narrationExists = fs.existsSync(audioPath);
+      const audioPath = proj.audioPath;
+      const narrationExists = Boolean(audioPath && fs.existsSync(audioPath));
       const startSec = meta.startFrame / meta.fps;
       const durationSec = meta.frameCount / meta.fps;
 
       if (meta.includeAudio && !narrationExists) {
-        const failLog: RenderJobLog = {
-          sessionId,
-          command: 'pre-flight',
-          args: [],
-          startedAt,
-          finishedAt: new Date().toISOString(),
-          durationMs: Date.now() - startPerf,
-          exitCode: 1,
-          stdout: '',
-          stderr: `Narration asset missing at ${audioPath}`,
-          warnings: [],
-          error: 'Planned narration stem missing',
-        };
-        fs.writeFileSync(path.join(dir, 'render_log.json'), JSON.stringify(failLog, null, 2));
-        res.status(500).json({ error: 'Planned narration audio file is missing on disk.' });
-        return;
+        if (proj.preparedDetail) {
+          // No generated narration in the Session 1 package: render video-only
+          // rather than failing the whole export. The manifest records this.
+          meta.includeAudio = false;
+          fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+        } else {
+          const failLog: RenderJobLog = {
+            sessionId,
+            command: 'pre-flight',
+            args: [],
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            durationMs: Date.now() - startPerf,
+            exitCode: 1,
+            stdout: '',
+            stderr: `Narration asset missing at ${audioPath ?? 'unresolved path'}`,
+            warnings: [],
+            error: 'Planned narration stem missing',
+          };
+          fs.writeFileSync(path.join(dir, 'render_log.json'), JSON.stringify(failLog, null, 2));
+          res.status(500).json({ error: 'Planned narration audio file is missing on disk.' });
+          return;
+        }
       }
 
       const renderedBed = meta.includeAudio
@@ -492,7 +592,7 @@ async function startServer(): Promise<void> {
         includeAudio: meta.includeAudio,
         narrationFileExists: narrationExists,
         renderedBed,
-        narrationSourcePath: proj.audioRel,
+        narrationSourcePath: proj.audioRel ?? 'not-generated',
       });
       fs.writeFileSync(
         path.join(dir, 'audio_mix_report.json'),
@@ -522,7 +622,7 @@ async function startServer(): Promise<void> {
         path.join(dir, 'frame_%05d.jpg'),
       ];
 
-      if (meta.includeAudio && renderedBed) {
+      if (meta.includeAudio && renderedBed && audioPath) {
         if (startSec > 0 || meta.frameCount < proj.totalFrames) {
           args.push('-ss', startSec.toFixed(3), '-t', durationSec.toFixed(3));
         }
@@ -615,7 +715,7 @@ async function startServer(): Promise<void> {
       }
 
       const outputSha256 = sha256File(outputMp4);
-      const narrationSha256 = narrationExists ? sha256File(audioPath) : null;
+      const narrationSha256 = narrationExists && audioPath ? sha256File(audioPath) : null;
       const qcProbes = await runQcProbes(outputMp4, meta.frameCount, dir, proj);
       const continuityAudit = proj.runContinuity();
 
@@ -812,7 +912,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/export/diagnostics/:sessionId', (req, res) => {
+  app.get('/api/export/diagnostics/:sessionId', async (req, res) => {
     try {
       const dir = getSessionDir(req.params.sessionId);
       if (!fs.existsSync(dir)) {
@@ -829,7 +929,7 @@ async function startServer(): Promise<void> {
       };
 
       const metaJson = readJson('meta.json') as Partial<SessionMeta> | null;
-      const proj = resolveServerProjectConfig(metaJson?.projectId);
+      const proj = await resolveServerProjectConfigAsync(metaJson?.projectId);
 
       const bundle = {
         exportedAt: new Date().toISOString(),
@@ -865,6 +965,158 @@ async function startServer(): Promise<void> {
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  const sendPreparedError = (res: express.Response, err: unknown): void => {
+    if (err instanceof PreparedProjectStoreError) {
+      const status =
+        err.code === 'FOLDER_NOT_FOUND' ||
+        err.code === 'NOT_A_FOLDER' ||
+        err.code === 'PROJECT_NOT_FOUND' ||
+        err.code === 'ASSET_NOT_FOUND'
+          ? 404
+          : err.code === 'PACKAGE_TOO_LARGE'
+            ? 413
+            : err.code === 'PROJECT_BLOCKED'
+              ? 409
+              : err.code.startsWith('INVALID_') || err.code === 'UNSAFE_PATH'
+                ? 400
+                : 500;
+      res.status(status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  };
+
+  // --- Session 1 prepared-project intake and runtime file serving ---
+  app.get('/api/prepared-projects', async (_req, res) => {
+    try {
+      res.json({ projects: await preparedProjectStore.listProjects() });
+    } catch (err) {
+      sendPreparedError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/prepared-projects/import-folder',
+    express.json({ limit: '64kb' }),
+    async (req, res) => {
+      try {
+        const folderPath = typeof req.body?.folderPath === 'string' ? req.body.folderPath.trim() : '';
+        if (!folderPath) {
+          res.status(400).json({ error: 'folderPath is required.' });
+          return;
+        }
+        const sourceLabel =
+          typeof req.body?.sourceLabel === 'string' ? req.body.sourceLabel.slice(0, 180) : undefined;
+        const summary = await preparedProjectStore.importFolder(folderPath, sourceLabel);
+        res.json(summary);
+      } catch (err) {
+        sendPreparedError(res, err);
+      }
+    },
+  );
+
+  app.post(
+    '/api/prepared-projects/import-zip',
+    express.raw({ type: ['application/zip', 'application/octet-stream'], limit: '512mb' }),
+    async (req, res) => {
+      try {
+        const buffer = req.body as Buffer;
+        if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
+          res.status(400).json({ error: 'A non-empty ZIP archive body is required.' });
+          return;
+        }
+        const labelHeader = String(req.get('X-Source-Label') ?? '').trim().slice(0, 180);
+        const summary = await preparedProjectStore.importZip(buffer, labelHeader || 'ZIP package');
+        res.json(summary);
+      } catch (err) {
+        sendPreparedError(res, err);
+      }
+    },
+  );
+
+  app.get('/api/prepared-projects/:projectId', async (req, res) => {
+    try {
+      const detail = await preparedProjectStore.getProject(req.params.projectId);
+      if (!detail) {
+        res.status(404).json({ error: 'Prepared project was not found.' });
+        return;
+      }
+      res.json(detail);
+    } catch (err) {
+      sendPreparedError(res, err);
+    }
+  });
+
+  app.patch(
+    '/api/prepared-projects/:projectId/assets/:assetId',
+    express.json({ limit: '256kb' }),
+    async (req, res) => {
+      try {
+        const patch = req.body?.patch as Record<string, unknown> | undefined;
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+          res.status(400).json({ error: 'A metadata patch object is required.' });
+          return;
+        }
+        const reason =
+          typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 500) : undefined;
+        const detail = await preparedProjectStore.updateAsset(
+          req.params.projectId,
+          req.params.assetId,
+          patch,
+          reason,
+        );
+        res.json(detail);
+      } catch (err) {
+        sendPreparedError(res, err);
+      }
+    },
+  );
+
+  app.post('/api/prepared-projects/:projectId/package', async (req, res) => {
+    try {
+      const exported = await preparedProjectStore.exportPackage(req.params.projectId);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${exported.filename.replace(/"/g, '')}"`,
+      );
+      res.setHeader('X-Package-Omitted', String(exported.omitted.length));
+      res.send(exported.buffer);
+    } catch (err) {
+      sendPreparedError(res, err);
+    }
+  });
+
+  app.get('/api/prepared-projects/:projectId/narration', async (req, res) => {
+    try {
+      const narrationPath = await preparedProjectStore.getNarrationPath(req.params.projectId);
+      if (!narrationPath) {
+        res.status(404).json({ error: 'This prepared project has no generated narration.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(narrationPath);
+    } catch (err) {
+      sendPreparedError(res, err);
+    }
+  });
+
+  app.get('/api/prepared-projects/:projectId/file/*', async (req, res) => {
+    try {
+      const tail = (req.params as Record<string, string | string[] | undefined>)['0'];
+      const relativePath = Array.isArray(tail) ? tail.join('/') : String(tail ?? '');
+      const filePath = await preparedProjectStore.resolveFile(req.params.projectId, relativePath);
+      if (!filePath) {
+        res.status(404).json({ error: 'Prepared package file was not found.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(filePath);
+    } catch (err) {
+      sendPreparedError(res, err);
     }
   });
 

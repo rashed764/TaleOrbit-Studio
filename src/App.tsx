@@ -1,12 +1,19 @@
-import { BookOpen, Film } from 'lucide-react';
+import { BookOpen, Film, FolderOpen } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  EMPTY_PROJECT_SHELL,
   clearCachedProjectPreviewData,
   getActiveProjectDescriptor,
   resolveActiveProjectIdFromUrl,
   type ActiveProjectDescriptor,
 } from './animation/activeProject';
 import type { ExportConfig, ExportResultMeta } from './animation/exportSpec';
+import {
+  buildPreparedProjectDescriptor,
+  estimatePreparedFrame,
+  isPreparedProjectUrlId,
+  preparedProjectIdFromUrlId,
+} from './animation/preparedProject';
 import { auditMolassesCameraClipping } from './animation/projects/molasses1919/cameraChoreography';
 import { runMolassesContinuityAudit } from './animation/projects/molasses1919/continuity';
 import { MOLASSES_ASSET_MANIFEST, MOLASSES_FACT_MAP } from './animation/projects/molasses1919/provenance';
@@ -22,6 +29,7 @@ import { BibleDrawer } from './components/BibleDrawer';
 import { BottomTransportDock } from './components/BottomTransportDock';
 import { CinemaStage, type CinemaStageHandle, type ExportProgress } from './components/CinemaStage';
 import { ExportMp4Modal } from './components/ExportMp4Modal';
+import { PreparedProjectPanel } from './components/PreparedProjectPanel';
 
 function getInitialFrameFromUrl(project: ActiveProjectDescriptor): number {
   if (project.isEmpty || project.totalFrames <= 0) return 0;
@@ -61,12 +69,21 @@ function buildFallbackPreflightQc(project: ActiveProjectDescriptor): PreflightQc
 }
 
 export default function App() {
-  const activeProject = useMemo(
-    () => getActiveProjectDescriptor(resolveActiveProjectIdFromUrl()),
-    [],
+  const initialProjectIdRef = useRef(resolveActiveProjectIdFromUrl());
+  const initialProjectId = initialProjectIdRef.current;
+  const initialPreparedProjectId = preparedProjectIdFromUrlId(initialProjectId);
+  const [activeProject, setActiveProject] = useState<ActiveProjectDescriptor>(() =>
+    initialPreparedProjectId ? EMPTY_PROJECT_SHELL : getActiveProjectDescriptor(initialProjectId),
   );
+  const [projectLoading, setProjectLoading] = useState(Boolean(initialPreparedProjectId));
+  const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
+  const [projectsPanelOpen, setProjectsPanelOpen] = useState(false);
+  const projectLoadRequestRef = useRef(0);
+  const requestedPreparedIdRef = useRef<string | null>(initialPreparedProjectId);
   const stageRef = useRef<CinemaStageHandle | null>(null);
-  const [frame, setFrame] = useState<number>(() => getInitialFrameFromUrl(activeProject));
+  const [frame, setFrame] = useState<number>(() =>
+    initialPreparedProjectId ? 0 : getInitialFrameFromUrl(activeProject),
+  );
   const [playing, setPlaying] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [bibleOpen, setBibleOpen] = useState(false);
@@ -107,6 +124,63 @@ export default function App() {
     gpu: string;
   } | null>(null);
 
+  const loadPreparedProject = useCallback(async (
+    rawProjectId: string,
+    options: { preserveFrame?: boolean; updateUrl?: boolean } = {},
+  ) => {
+    const projectId = preparedProjectIdFromUrlId(rawProjectId) ?? rawProjectId;
+    const requestId = ++projectLoadRequestRef.current;
+    requestedPreparedIdRef.current = projectId;
+    setProjectLoading(true);
+    setProjectLoadError(null);
+    try {
+      const response = await fetch(`/api/prepared-projects/${encodeURIComponent(projectId)}`);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `Prepared project could not be loaded (${response.status})`);
+      }
+      const detail = await response.json();
+      if (requestId !== projectLoadRequestRef.current) return;
+      const descriptor = buildPreparedProjectDescriptor(detail);
+      setActiveProject(descriptor);
+      setProjectLoading(false);
+      setPlaying(false);
+      setPreflightQc(null);
+      setShowSubtitles(true);
+      setShowLabels(true);
+      if (!options.preserveFrame) {
+        const nextFrame = getInitialFrameFromUrl(descriptor);
+        setFrame(nextFrame);
+        requestAnimationFrame(() => stageRef.current?.seekToFrame(nextFrame));
+      }
+      if (options.updateUrl !== false) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('project', descriptor.id);
+        window.history.replaceState(null, '', url.toString());
+      }
+    } catch (err) {
+      if (requestId !== projectLoadRequestRef.current) return;
+      setProjectLoadError(err instanceof Error ? err.message : String(err));
+      setProjectLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialPreparedProjectId) {
+      void loadPreparedProject(initialPreparedProjectId);
+    }
+  }, [initialPreparedProjectId, loadPreparedProject]);
+
+  const handleOpenPreparedProject = useCallback((projectId: string) => {
+    setProjectsPanelOpen(false);
+    void loadPreparedProject(projectId);
+  }, [loadPreparedProject]);
+
+  const handlePreparedProjectUpdated = useCallback((projectId: string) => {
+    if (activeProject.id !== `prepared_${projectId}`) return;
+    void loadPreparedProject(projectId, { preserveFrame: true, updateUrl: false });
+  }, [activeProject.id, loadPreparedProject]);
+
   useEffect(() => {
     if (activeProject.isEmpty) {
       clearCachedProjectPreviewData();
@@ -115,10 +189,12 @@ export default function App() {
 
   const evalNow = useMemo(
     () =>
-      activeProject.id === 'molasses_1919'
-        ? evaluateMolassesTimeline(frame)
-        : evaluateTimeline(frame),
-    [activeProject.id, frame],
+      activeProject.prepared
+        ? estimatePreparedFrame(activeProject.prepared, frame)
+        : activeProject.id === 'molasses_1919'
+          ? evaluateMolassesTimeline(frame)
+          : evaluateTimeline(frame),
+    [activeProject, frame],
   );
 
   const handlePreviewProfileReady = useCallback(
@@ -165,6 +241,11 @@ export default function App() {
   }, [evalNow.scene.id, frame]);
 
   const handleOpenExportModal = useCallback(() => {
+    if (activeProject.prepared?.validation.readiness === 'BLOCKED') {
+      setExportError('This prepared package is BLOCKED. Resolve the listed validation errors before production export.');
+      setExportModalOpen(true);
+      return;
+    }
     if (!exportRendering && !exportResult) {
       setExportConfig((prev) => ({
         ...prev,
@@ -175,10 +256,14 @@ export default function App() {
       setExportError(null);
     }
     setExportModalOpen(true);
-  }, [exportRendering, exportResult, evalNow.scene.id, showSubtitles, showLabels]);
+  }, [activeProject.prepared, exportRendering, exportResult, evalNow.scene.id, showSubtitles, showLabels]);
 
   const handleStartExport = useCallback(async () => {
     if (!stageRef.current || exportRendering) return;
+    if (activeProject.prepared?.validation.readiness === 'BLOCKED') {
+      setExportError('Blocked prepared package: resolve validation errors before export.');
+      return;
+    }
     const ac = new AbortController();
     abortControllerRef.current = ac;
     setExportRendering(true);
@@ -205,7 +290,7 @@ export default function App() {
       abortControllerRef.current = null;
       setExportRendering(false);
     }
-  }, [activeProject.totalFrames, exportConfig, exportRendering]);
+  }, [activeProject.prepared, activeProject.totalFrames, exportConfig, exportRendering]);
 
   const handleCancelExport = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -294,8 +379,33 @@ export default function App() {
         >
           {activeProject.isEmpty ? (
             <span className="text-xs font-mono-tabular text-[#8C96A6]">
-              Empty Project Shell · 0 active scenes
+              {projectLoading ? 'Loading prepared package…' : 'Empty Project Shell · 0 active scenes'}
             </span>
+          ) : activeProject.prepared ? (
+            <>
+              {activeProject.scenes.slice(0, 3).map((scene) => (
+                <button
+                  key={scene.id}
+                  type="button"
+                  onClick={() => handleSeekFrame(scene.startFrame)}
+                  className="hover:text-white transition-colors whitespace-nowrap shrink-0 max-w-[150px] truncate"
+                  title={scene.title}
+                >
+                  {scene.title}
+                </button>
+              ))}
+              <span
+                className={`rounded border px-2 py-1 text-[10px] font-mono whitespace-nowrap ${
+                  activeProject.prepared.validation.readiness === 'READY_FOR_PRODUCTION'
+                    ? 'border-[#2E5C43] bg-[#13251C] text-[#9BE3B4]'
+                    : activeProject.prepared.validation.readiness === 'READY_WITH_WARNINGS'
+                      ? 'border-[#5A4628] bg-[#211A10] text-[#E9BE72]'
+                      : 'border-[#5A2E2E] bg-[#251415] text-[#F0A36B]'
+                }`}
+              >
+                {activeProject.prepared.validation.readiness.replaceAll('_', ' ')}
+              </span>
+            </>
           ) : activeProject.id === 'molasses_1919' ? (
             <>
               <button
@@ -360,6 +470,14 @@ export default function App() {
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
+            onClick={() => setProjectsPanelOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A303C] bg-[#161B24] text-xs font-medium text-[#E2DDD3] hover:text-white whitespace-nowrap shrink-0"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Projects</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setBibleOpen((prev) => !prev)}
             aria-label="Toggle Production Bible"
             className="md:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#2A303C] bg-[#161B24] text-xs font-medium text-[#E2DDD3] hover:text-white whitespace-nowrap shrink-0"
@@ -370,7 +488,9 @@ export default function App() {
           <button
             type="button"
             onClick={handleOpenExportModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAF4EC] hover:bg-white text-[#11141B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            disabled={projectLoading}
+            title={projectLoading ? 'Prepared project is still loading' : undefined}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FAF4EC] hover:bg-white text-[#11141B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
           >
             <Film className="w-3.5 h-3.5" />
             <span>{exportRendering ? `Rendering ${exportProgress.pct}%` : 'Export MP4'}</span>
@@ -380,19 +500,53 @@ export default function App() {
 
       {/* Main Unobstructed 9:16 Cinema Viewport */}
       <main className="relative flex-1 min-h-0 flex items-center justify-center px-4 pt-3 pb-36">
-        <CinemaStage
-          ref={stageRef}
-          project={activeProject}
-          initialFrame={frame}
-          playing={playing}
-          showSubtitles={showSubtitles}
-          showLabels={showLabels}
-          enablePostprocessing={enablePostprocessing}
-          scoreMuted={scoreMuted}
-          onFrameChange={setFrame}
-          onPlayStateChange={setPlaying}
-          onPreviewProfileReady={handlePreviewProfileReady}
-        />
+        {projectLoading ? (
+          <div className="text-center">
+            <div className="mx-auto w-10 h-10 rounded-xl border border-[#2B3342] bg-[#141923] flex items-center justify-center text-[#E9BE72] animate-pulse">
+              <FolderOpen className="w-5 h-5" />
+            </div>
+            <h1 className="mt-3 font-display text-base font-semibold text-[#EDE7DB]">Loading prepared project…</h1>
+            <p className="mt-1 text-xs text-[#8D98AA]">Reading narration, manifest, license records and low-poly assets.</p>
+          </div>
+        ) : projectLoadError ? (
+          <div className="max-w-md rounded-2xl border border-[#5A2E2E] bg-[#1C1214] p-6 text-center">
+            <h1 className="text-base font-semibold text-[#F3E4E0]">Prepared project could not be loaded</h1>
+            <p className="mt-2 text-xs text-[#F0A36B] break-words">{projectLoadError}</p>
+            <div className="mt-4 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setProjectsPanelOpen(true)}
+                className="px-3 py-2 rounded-lg bg-[#FAF4EC] text-[#11141B] text-xs font-semibold"
+              >
+                Open Projects
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const projectId = requestedPreparedIdRef.current;
+                  if (projectId) void loadPreparedProject(projectId);
+                }}
+                className="px-3 py-2 rounded-lg border border-[#3A4658] text-xs text-[#DCE4EE]"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
+        ) : (
+          <CinemaStage
+            ref={stageRef}
+            project={activeProject}
+            initialFrame={frame}
+            playing={playing}
+            showSubtitles={showSubtitles}
+            showLabels={showLabels}
+            enablePostprocessing={enablePostprocessing}
+            scoreMuted={scoreMuted}
+            onFrameChange={setFrame}
+            onPlayStateChange={setPlaying}
+            onPreviewProfileReady={handlePreviewProfileReady}
+          />
+        )}
       </main>
 
       {/* Export MP4 Studio Modal */}
@@ -432,8 +586,18 @@ export default function App() {
         }}
       />
 
+      {/* Prepared Session 1 project intake & validation */}
+      <PreparedProjectPanel
+        open={projectsPanelOpen}
+        activeProjectId={activeProject.id}
+        onClose={() => setProjectsPanelOpen(false)}
+        onOpenProject={handleOpenPreparedProject}
+        onProjectUpdated={handlePreparedProjectUpdated}
+      />
+
       {/* Unified Collapsible Bottom Transport Dock */}
-      <BottomTransportDock
+      {!projectLoading && !projectLoadError && (
+        <BottomTransportDock
         project={activeProject}
         frame={frame}
         activeSceneId={evalNow.scene.id}
@@ -452,7 +616,8 @@ export default function App() {
         onTogglePostprocessing={handleTogglePostprocessing}
         onToggleScoreMute={() => setScoreMuted((prev) => !prev)}
         onSnapshotPng={handleSnapshotPng}
-      />
+        />
+      )}
     </div>
   );
 }

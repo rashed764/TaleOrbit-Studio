@@ -108,6 +108,57 @@ export function renderOverlay2dLayer(
 }
 
 /**
+ * Prepared-project overlay: locked flat-2D CHAR-01 in a neutral standing pose,
+ * projected asset labels, vignette, and synchronized captions. It deliberately
+ * does not apply the story-specific callouts or Scene 10 title card.
+ */
+export function renderPreparedOverlay2dLayer(
+  targetCtx: CanvasRenderingContext2D,
+  world: WorldHandles,
+  ev: TimelineEvaluation,
+  opts: CompositeOptions,
+): void {
+  const w = VIDEO_WIDTH;
+  const h = VIDEO_HEIGHT;
+
+  targetCtx.clearRect(0, 0, w, h);
+
+  if (!opts.skipVignette) {
+    const vig = targetCtx.createRadialGradient(w * 0.5, h * 0.45, w * 0.28, w * 0.5, h * 0.5, h * 0.65);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(10,12,18,0.34)');
+    targetCtx.fillStyle = vig;
+    targetCtx.fillRect(0, 0, w, h);
+  }
+
+  if (world.charVisible) {
+    _proj.copy(world.charAnchorWorld).project(world.camera);
+    if (_proj.z < 1) {
+      const sx = (_proj.x * 0.5 + 0.5) * w;
+      const sy = (-_proj.y * 0.5 + 0.5) * h;
+      const camDist = world.camera.position.distanceTo(world.charAnchorWorld);
+      const scale = THREE.MathUtils.clamp(10.8 / Math.max(2.5, camDist), 0.72, 2.35);
+      drawFarmerChar01(targetCtx, { screenX: sx, screenY: sy, scale }, ev, { neutral: true });
+    }
+  }
+
+  if (opts.showLabels) {
+    for (const c of world.callouts) {
+      if (!c.visible) continue;
+      _proj.copy(c.worldPos).project(world.camera);
+      if (_proj.z >= 1) continue;
+      const lx = THREE.MathUtils.clamp((_proj.x * 0.5 + 0.5) * w, 210, w - 210);
+      const ly = THREE.MathUtils.clamp((-_proj.y * 0.5 + 0.5) * h, 180, h - 430);
+      drawCalloutTag(targetCtx, lx, ly, c.label, c.sublabel);
+    }
+  }
+
+  if (opts.showSubtitles && ev.subtitle) {
+    drawCaption(targetCtx, ev.subtitle.text, w, h);
+  }
+}
+
+/**
  * Full 1080x1920 composite into a single canvas for PNG snapshot & FFmpeg MP4 export.
  */
 export function renderCompositeFrame(

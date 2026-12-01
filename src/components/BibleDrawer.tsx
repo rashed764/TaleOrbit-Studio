@@ -23,6 +23,7 @@ import {
   runContinuityAudit,
 } from '../animation/continuity';
 import type { ExportResultMeta } from '../animation/exportSpec';
+import { preparedTimelineMarkdown } from '../animation/preparedProject';
 import { SHOT_POST_PRESETS } from '../animation/postprocessingPipeline';
 import {
   MOLASSES_AUDIO_CUES,
@@ -165,42 +166,89 @@ export function BibleDrawer({
   const [newDefectSeverity, setNewDefectSeverity] = useState<'High' | 'Medium' | 'Low'>('Medium');
 
   const isMolasses = project.id === 'molasses_1919';
-  const scenesList = isMolasses ? MOLASSES_SCENES : SCENES;
-  const subtitleList = isMolasses ? MOLASSES_SUBTITLE_CUES : SUBTITLE_CUES;
-  const totalFrames = isMolasses ? MOLASSES_TOTAL_FRAMES : TOTAL_FRAMES;
-  const durationSec = isMolasses ? MOLASSES_DURATION_SEC : DURATION_SEC;
-  const audioCuesList = isMolasses ? MOLASSES_AUDIO_CUES : CANONICAL_AUDIO_CUES;
-  const factMapList = isMolasses ? MOLASSES_FACT_MAP : FACT_MAP;
-  const assetManifestList = isMolasses ? MOLASSES_ASSET_MANIFEST : ASSET_MANIFEST;
+  const prepared = project.prepared ?? null;
+  const isPrepared = Boolean(prepared);
+  const scenesList = prepared ? prepared.timeline.scenes : isMolasses ? MOLASSES_SCENES : SCENES;
+  const subtitleList = prepared
+    ? prepared.timeline.subtitleCues
+    : isMolasses
+      ? MOLASSES_SUBTITLE_CUES
+      : SUBTITLE_CUES;
+  const totalFrames = prepared ? prepared.timeline.totalFrames : isMolasses ? MOLASSES_TOTAL_FRAMES : TOTAL_FRAMES;
+  const durationSec = prepared ? prepared.timeline.durationSec : isMolasses ? MOLASSES_DURATION_SEC : DURATION_SEC;
+  const audioCuesList = prepared ? project.audioCues : isMolasses ? MOLASSES_AUDIO_CUES : CANONICAL_AUDIO_CUES;
+  const factMapList = prepared ? [] : isMolasses ? MOLASSES_FACT_MAP : FACT_MAP;
+  const assetManifestList = prepared ? [] : isMolasses ? MOLASSES_ASSET_MANIFEST : ASSET_MANIFEST;
   const cameraTracksMap = isMolasses ? MOLASSES_CAMERA_TRACKS : CAMERA_TRACKS;
   const postPresetsMap = isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS;
   const propBibleList = isMolasses ? MOLASSES_PROP_BIBLE : PROP_BIBLE;
   const envBibleList = isMolasses ? MOLASSES_ENVIRONMENT_BIBLE : ENVIRONMENT_BIBLE;
-  const visualChecklist = isMolasses ? MOLASSES_VISUAL_QC_CHECKLIST : SUMMER_VISUAL_QC_CHECKLIST;
+  const visualChecklist = prepared
+    ? [
+        'Low-poly world topology, facet shading and stable terrain scale',
+        '2D illustrated character identity, outline and contact-shadow grounding',
+        'Manifest asset statuses and evidence remain valid for targeted shots',
+        'Commercial-use metadata explicitly verified for every production asset',
+        'Attribution wording present where the licence requires it',
+        'Narration duration remains the canonical timing authority',
+        'Captions and labels legible in the lower safe area at 9:16',
+        'Deterministic frame rendering with no missing prepared assets',
+      ]
+    : isMolasses
+      ? MOLASSES_VISUAL_QC_CHECKLIST
+      : SUMMER_VISUAL_QC_CHECKLIST;
   const charactersList = isMolasses
     ? Object.values(MOLASSES_CHARACTER_BIBLE)
     : Object.values(CHARACTER_BIBLE);
 
-  const continuityAudit = useMemo(
-    () => (isMolasses ? runMolassesContinuityAudit(MOLASSES_SCENES) : runContinuityAudit(SCENES)),
-    [isMolasses],
-  );
-  const provenanceAudit = useMemo(
-    () =>
-      isMolasses
-        ? validateProvenanceCompleteness(MOLASSES_SCENES, MOLASSES_SUBTITLE_CUES, MOLASSES_FACT_MAP)
-        : validateProvenanceCompleteness(),
-    [isMolasses],
-  );
-  const shotAudit = useMemo(
-    () =>
-      isMolasses
-        ? auditMolassesShotVariety(MOLASSES_SHOT_DESIGN_PLAN)
-        : auditShotVariety(SHOT_DESIGN_PLAN),
-    [isMolasses],
-  );
+  const continuityAudit = useMemo(() => {
+    if (prepared) {
+      const errors = prepared.validation.issues
+        .filter((issue) => issue.severity === 'error')
+        .map((issue) => `${issue.code}: ${issue.message}`);
+      return {
+        ok: prepared.validation.readiness !== 'BLOCKED',
+        errorCount: errors.length,
+        warningCount: prepared.validation.warnings.length,
+        errors,
+        warnings: prepared.validation.warnings,
+        checks: [],
+      };
+    }
+    return isMolasses ? runMolassesContinuityAudit(MOLASSES_SCENES) : runContinuityAudit(SCENES);
+  }, [prepared, isMolasses]);
+  const provenanceAudit = useMemo(() => {
+    if (prepared) {
+      return {
+        ok: prepared.validation.readiness !== 'BLOCKED',
+        uncoveredSubtitleCues: [] as number[],
+        uncoveredScenes: [] as SceneId[],
+        claimsMissingUrl: [] as string[],
+        scenesWithAssets: {} as Record<SceneId, string[]>,
+        scenesWithClaims: {} as Record<SceneId, string[]>,
+      };
+    }
+    return isMolasses
+      ? validateProvenanceCompleteness(MOLASSES_SCENES, MOLASSES_SUBTITLE_CUES, MOLASSES_FACT_MAP)
+      : validateProvenanceCompleteness();
+  }, [prepared, isMolasses]);
+  const shotAudit = useMemo(() => {
+    if (prepared) {
+      return { ok: true, consecutiveFramingWarnings: [] as string[], layerGaps: [] as string[] };
+    }
+    return isMolasses
+      ? auditMolassesShotVariety(MOLASSES_SHOT_DESIGN_PLAN)
+      : auditShotVariety(SHOT_DESIGN_PLAN);
+  }, [prepared, isMolasses]);
   const resolvedPreflight = useMemo(() => {
     if (preflightQc) return preflightQc;
+    if (prepared) {
+      return runPreflightQcAudit(null, {
+        continuity: continuityAudit,
+        provenanceOk: provenanceAudit.ok,
+        assetManifestCount: prepared.manifest.assets.length,
+      });
+    }
     if (!isMolasses) return runPreflightQcAudit(null);
     return runPreflightQcAudit(null, {
       continuity: continuityAudit,
@@ -208,7 +256,7 @@ export function BibleDrawer({
       provenanceOk: provenanceAudit.ok,
       assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
     });
-  }, [preflightQc, isMolasses, continuityAudit, provenanceAudit.ok]);
+  }, [preflightQc, prepared, isMolasses, continuityAudit, provenanceAudit.ok]);
 
   const unifiedQcRows = useMemo(
     () =>
@@ -251,9 +299,13 @@ export function BibleDrawer({
           <p className="text-xs text-[#9AA3B2]">
             {isEmptyProject
               ? `1080×1920 · ${FPS} FPS · Empty Project Shell · 0 active scenes`
-              : `1080×1920 · ${project.fps} FPS · ${durationSec.toFixed(2)}s Audio Master · ${
-                  continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'
-                }`}
+              : prepared
+                ? `1080×1920 · ${project.fps} FPS · ${durationSec.toFixed(2)}s prepared timeline · ${
+                    prepared.validation.readiness.replaceAll('_', ' ')
+                  }`
+                : `1080×1920 · ${project.fps} FPS · ${durationSec.toFixed(2)}s Audio Master · ${
+                    continuityAudit.ok ? 'Continuity PASS' : 'Continuity FAIL'
+                  }`}
           </p>
         </div>
         <button
@@ -294,6 +346,111 @@ export function BibleDrawer({
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
+        {prepared && (
+          <div
+            data-testid="bible-prepared-summary"
+            className="p-3 rounded-lg border border-[#2A3442] bg-[#101720] space-y-2"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#FAF4EC] truncate">
+                  Prepared package · {prepared.title}
+                </div>
+                <div className="text-[10px] font-mono text-[#8D98AA] truncate">{prepared.projectId}</div>
+              </div>
+              <span
+                className={`rounded border px-2 py-0.5 text-[10px] font-mono ${
+                  prepared.validation.readiness === 'READY_FOR_PRODUCTION'
+                    ? 'border-[#2E5C43] bg-[#13251C] text-[#9BE3B4]'
+                    : prepared.validation.readiness === 'READY_WITH_WARNINGS'
+                      ? 'border-[#5A4628] bg-[#211A10] text-[#E9BE72]'
+                      : 'border-[#5A2E2E] bg-[#251415] text-[#F0A36B]'
+                }`}
+              >
+                {prepared.validation.readiness.replaceAll('_', ' ')}
+              </span>
+            </div>
+            <div className="grid gap-1 text-[11px] text-[#B6BDC9] sm:grid-cols-2">
+              <div>
+                Narration: <span className="text-[#DCE4EE]">{prepared.narration.status}</span>
+                {prepared.narration.durationSec != null
+                  ? ` · ${prepared.narration.durationSec.toFixed(2)}s (${prepared.narration.durationSource})`
+                  : ' · duration unavailable'}
+              </div>
+              <div>
+                Assets: <span className="text-[#DCE4EE]">{prepared.manifest.assets.length}</span> declared ·{' '}
+                {prepared.validation.counts.APPROVED_DIRECT +
+                  prepared.validation.counts.APPROVED_MODIFY +
+                  prepared.validation.counts.ATTRIBUTION_REQUIRED +
+                  prepared.validation.counts.ORIGINAL_READY}{' '}
+                production-ready
+              </div>
+              <div>
+                Timing authority:{' '}
+                <span className="text-[#DCE4EE]">
+                  {prepared.timeline.captionTimingSource}
+                  {prepared.timeline.estimatedTiming ? ' (estimated)' : ''}
+                </span>
+              </div>
+              <div>
+                Attribution records:{' '}
+                <span className="text-[#DCE4EE]">
+                  {prepared.manifest.assets.filter((asset) => asset.attribution_required).length}
+                </span>
+              </div>
+            </div>
+            {prepared.validation.blockingReasons.length > 0 && (
+              <ul className="space-y-0.5">
+                {prepared.validation.blockingReasons.map((reason) => (
+                  <li key={reason} className="text-[10px] text-[#F0A36B]">
+                    • {reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {prepared.validation.warnings.slice(0, 4).map((warning) => (
+              <p key={warning} className="text-[10px] text-[#E8CFA8]">
+                • {warning}
+              </p>
+            ))}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile('prepared_attribution.md', prepared.attributionMarkdown, 'text/markdown')
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-[10px] text-[#DCE4EE]"
+              >
+                <Download className="w-3 h-3" /> attribution.md
+              </button>
+              {prepared.licensesMarkdown && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTextFile('prepared_LICENSES.md', prepared.licensesMarkdown ?? '', 'text/markdown')
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-[10px] text-[#DCE4EE]"
+                >
+                  <Download className="w-3 h-3" /> LICENSES.md
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    'prepared_timeline.md',
+                    preparedTimelineMarkdown(prepared),
+                    'text/markdown',
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#2A3242] bg-[#181D27] text-[10px] text-[#DCE4EE]"
+              >
+                <Download className="w-3 h-3" /> timeline.md
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* TAB 1: SCENES */}
         {tab === 'scenes' && isEmptyProject && (
           <div
@@ -317,7 +474,11 @@ export function BibleDrawer({
                 onClick={() =>
                   downloadTextFile(
                     'timeline.md',
-                    isMolasses ? generateMolassesTimelineMarkdown() : generateTimelineMarkdown(),
+                    prepared
+                      ? preparedTimelineMarkdown(prepared)
+                      : isMolasses
+                        ? generateMolassesTimelineMarkdown()
+                        : generateTimelineMarkdown(),
                     'text/markdown',
                   )
                 }
@@ -506,9 +667,11 @@ export function BibleDrawer({
                 onClick={() =>
                   downloadTextFile(
                     'design_decisions.md',
-                    isMolasses
-                      ? formatMolassesDesignDecisionsMarkdown()
-                      : formatDesignDecisionsMarkdown(),
+                    prepared
+                      ? prepared.handoffMarkdown ?? 'No Session 1 handoff document was provided.'
+                      : isMolasses
+                        ? formatMolassesDesignDecisionsMarkdown()
+                        : formatDesignDecisionsMarkdown(),
                     'text/markdown',
                   )
                 }
@@ -617,8 +780,12 @@ export function BibleDrawer({
                   type="button"
                   onClick={() =>
                     downloadTextFile(
-                      'fact_map.md',
-                      isMolasses ? formatMolassesFactMapMarkdown() : formatFactMapMarkdown(),
+                      prepared ? 'prepared_fact_map.md' : 'fact_map.md',
+                      prepared
+                        ? prepared.factMapMarkdown ?? 'No Session 1 research fact map was provided.'
+                        : isMolasses
+                          ? formatMolassesFactMapMarkdown()
+                          : formatFactMapMarkdown(),
                       'text/markdown',
                     )
                   }
@@ -632,7 +799,11 @@ export function BibleDrawer({
                   onClick={() =>
                     downloadTextFile(
                       'asset_manifest.json',
-                      isMolasses ? buildMolassesAssetManifestJson() : buildAssetManifestJson(),
+                      prepared
+                        ? JSON.stringify(prepared.manifest, null, 2)
+                        : isMolasses
+                          ? buildMolassesAssetManifestJson()
+                          : buildAssetManifestJson(),
                       'application/json',
                     )
                   }

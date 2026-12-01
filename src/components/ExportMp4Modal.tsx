@@ -237,7 +237,15 @@ export function ExportMp4Modal({
                 <span className="inline-flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>
-                    MP4 rendered ({result.audioMixReport?.includedTracks.join(' + ') || 'video-only'})
+                    MP4 rendered ({(() => {
+                      const report = result.audioMixReport;
+                      const tracks = report?.includedTracks ?? [];
+                      if (tracks.length > 0) return tracks.join(' + ');
+                      const fallback: string[] = [];
+                      if (report?.narrationIncluded) fallback.push('narration');
+                      if (report?.proceduralBedIncluded) fallback.push('bed');
+                      return fallback.length > 0 ? fallback.join(' + ') : 'video-only';
+                    })()})
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-[#9AA3B2]">
