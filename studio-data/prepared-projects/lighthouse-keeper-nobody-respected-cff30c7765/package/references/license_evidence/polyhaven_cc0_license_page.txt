@@ -1,0 +1,5 @@
+Source: https://polyhaven.com/license
+License: CC0 1.0 Universal (Public Domain Dedication)
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+Verified HTTP 200 fetch on 2026-12-01.
+All Poly Haven textures, HDRIs, and models are CC0 1.0 (commercial use, modification, and redistribution permitted without attribution).

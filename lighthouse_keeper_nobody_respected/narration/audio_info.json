@@ -1,0 +1,20 @@
+{
+  "status": "AVAILABLE",
+  "source_file": "public/assets/aistudio/ElevenLabs_2026-12-01T14_18_49_Mark_-_Natural_Conversations_pvc_s50_sim75_v4_fe0384e0.mp3",
+  "primary_wav": "narration/voiceover.wav",
+  "archive_mp3": "narration/voiceover.mp3",
+  "duration_sec": 81.084082,
+  "duration_ms": 81084,
+  "recommended_frames_30fps": 2433,
+  "sample_rate": 44100,
+  "channels": 1,
+  "bits_per_sample": 16,
+  "encoding": "pcm_s16le",
+  "bitrate_bps": 705600,
+  "file_bytes_wav": 7151694,
+  "file_bytes_mp3": 1314282,
+  "mean_volume_dbfs": -26.5,
+  "peak_level_dbfs": -2.5,
+  "measurement_tool": "ffprobe + ffmpeg volumedetect (Lavf58.76.100)",
+  "notes": "User-supplied ElevenLabs Mark voiceover converted cleanly to 44.1 kHz 16-bit mono PCM WAV for canonical frame-exact timing."
+}

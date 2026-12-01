@@ -21,25 +21,6 @@ import { runContinuityAudit, type ContinuityAuditReport } from './src/animation/
 import { unpackFrameBatch } from './src/animation/exportSpec';
 import { validateMp4ResponsePayload } from './src/animation/mp4Validation';
 import {
-  MOLASSES_AUDIO_CUES,
-  isMolassesNarrationSpeakingAt,
-} from './src/animation/projects/molasses1919/audioPlan';
-import { runMolassesContinuityAudit } from './src/animation/projects/molasses1919/continuity';
-import {
-  MOLASSES_ASSET_MANIFEST,
-  MOLASSES_FACT_MAP,
-  buildMolassesAssetManifestJson,
-  formatMolassesFactMapMarkdown,
-} from './src/animation/projects/molasses1919/provenance';
-import { formatMolassesDesignDecisionsMarkdown } from './src/animation/projects/molasses1919/shotDesign';
-import {
-  MOLASSES_DURATION_SEC,
-  MOLASSES_FPS,
-  MOLASSES_SCENES,
-  MOLASSES_TOTAL_FRAMES,
-  generateMolassesTimelineMarkdown,
-} from './src/animation/projects/molasses1919/timeline';
-import {
   ASSET_MANIFEST,
   FACT_MAP,
   buildAssetManifestJson,
@@ -77,8 +58,6 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3000);
 const SUMMER_AUDIO_REL =
   'public/assets/aistudio/ElevenLabs_2026-11-29T14_26_16_Mark_-_Natural_Conversations_pvc_s50_sim75_v4_46c72851.mp3';
-const MOLASSES_AUDIO_REL =
-  'public/assets/aistudio/ElevenLabs_2026-11-29T17_26_53_Mark_-_Natural_Conversations_pvc_s50_sim75_v4_0802db26.mp3';
 
 const SESSION_RE = /^[a-zA-Z0-9_-]{8,48}$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_.-]{4,100}$/;
@@ -108,30 +87,8 @@ interface ServerProjectConfig {
 function resolveServerProjectConfig(rawProjectId?: string | null): ServerProjectConfig {
   const fallback: Exclude<StudioProjectId, 'empty_shell'> =
     ACTIVE_PROJECT_ID === 'empty_shell' ? 'summer_1816' : ACTIVE_PROJECT_ID;
-  const resolved = rawProjectId === 'summer_1816' || rawProjectId === 'molasses_1919'
-    ? rawProjectId
-    : fallback;
-
-  if (resolved === 'molasses_1919') {
-    return {
-      projectId: 'molasses_1919',
-      projectTitle: 'TALEORBIT — The Day Boston Drowned in Molasses',
-      audioRel: MOLASSES_AUDIO_REL,
-      audioPath: path.resolve(process.cwd(), MOLASSES_AUDIO_REL),
-      totalFrames: MOLASSES_TOTAL_FRAMES,
-      fps: MOLASSES_FPS,
-      durationSec: MOLASSES_DURATION_SEC,
-      scenes: MOLASSES_SCENES,
-      audioCues: MOLASSES_AUDIO_CUES,
-      isSpeakingFn: isMolassesNarrationSpeakingAt,
-      defaultFilename: 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT_v2.mp4',
-      runContinuity: () => runMolassesContinuityAudit(MOLASSES_SCENES),
-      factMapMd: () => formatMolassesFactMapMarkdown(MOLASSES_FACT_MAP),
-      assetManifestJson: () => buildMolassesAssetManifestJson(MOLASSES_ASSET_MANIFEST),
-      designDecisionsMd: () => formatMolassesDesignDecisionsMarkdown(),
-      timelineMd: () => generateMolassesTimelineMarkdown(),
-    };
-  }
+  const resolved = rawProjectId === 'summer_1816' ? rawProjectId : fallback;
+  void resolved;
 
   return {
     projectId: 'summer_1816',

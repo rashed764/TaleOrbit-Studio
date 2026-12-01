@@ -14,15 +14,6 @@ import {
   isPreparedProjectUrlId,
   preparedProjectIdFromUrlId,
 } from './animation/preparedProject';
-import { auditMolassesCameraClipping } from './animation/projects/molasses1919/cameraChoreography';
-import { runMolassesContinuityAudit } from './animation/projects/molasses1919/continuity';
-import { MOLASSES_ASSET_MANIFEST, MOLASSES_FACT_MAP } from './animation/projects/molasses1919/provenance';
-import {
-  MOLASSES_SCENES,
-  MOLASSES_SUBTITLE_CUES,
-  evaluateMolassesTimeline,
-} from './animation/projects/molasses1919/timeline';
-import { validateProvenanceCompleteness } from './animation/provenance';
 import { runPreflightQcAudit, type PreflightQcSummary } from './animation/qcChecks';
 import { evaluateTimeline } from './animation/timeline';
 import { BibleDrawer } from './components/BibleDrawer';
@@ -54,18 +45,8 @@ function getInitialFxPreference(): { initial: boolean; explicit: boolean } {
   return { initial: false, explicit: false };
 }
 
-function buildFallbackPreflightQc(project: ActiveProjectDescriptor): PreflightQcSummary {
-  if (project.id !== 'molasses_1919') return runPreflightQcAudit(null);
-  return runPreflightQcAudit(null, {
-    continuity: runMolassesContinuityAudit(MOLASSES_SCENES),
-    cameraClipping: auditMolassesCameraClipping(),
-    provenanceOk: validateProvenanceCompleteness(
-      MOLASSES_SCENES,
-      MOLASSES_SUBTITLE_CUES,
-      MOLASSES_FACT_MAP,
-    ).ok,
-    assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
-  });
+function buildFallbackPreflightQc(_project: ActiveProjectDescriptor): PreflightQcSummary {
+  return runPreflightQcAudit(null);
 }
 
 export default function App() {
@@ -191,9 +172,7 @@ export default function App() {
     () =>
       activeProject.prepared
         ? estimatePreparedFrame(activeProject.prepared, frame)
-        : activeProject.id === 'molasses_1919'
-          ? evaluateMolassesTimeline(frame)
-          : evaluateTimeline(frame),
+        : evaluateTimeline(frame),
     [activeProject, frame],
   );
 
@@ -405,30 +384,6 @@ export default function App() {
               >
                 {activeProject.prepared.validation.readiness.replaceAll('_', ' ')}
               </span>
-            </>
-          ) : activeProject.id === 'molasses_1919' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => handleSeekFrame(activeProject.scenes[0]?.startFrame ?? 0)}
-                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                Commercial St
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSeekFrame(activeProject.scenes[4]?.startFrame ?? 882)}
-                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                The Rupture
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSeekFrame(activeProject.scenes[9]?.startFrame ?? 1857)}
-                className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                Investigation
-              </button>
             </>
           ) : (
             <>

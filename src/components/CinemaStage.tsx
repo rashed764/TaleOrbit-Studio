@@ -34,8 +34,6 @@ import {
 } from '../animation/preparedWorld';
 import {
   buildAnalyticalBallisticSimulation,
-  buildAnalyticalMolassesDebris,
-  getOrBakeMolassesRapierSimulation,
   getOrBakeRapierSimulation,
 } from '../animation/physicsSim';
 import {
@@ -45,23 +43,6 @@ import {
   type PostprocessingOverrides,
   type TaleorbitPostPipeline,
 } from '../animation/postprocessingPipeline';
-import { isMolassesNarrationSpeakingAt } from '../animation/projects/molasses1919/audioPlan';
-import { auditMolassesCameraClipping } from '../animation/projects/molasses1919/cameraChoreography';
-import { renderMolassesOverlay2dLayer } from '../animation/projects/molasses1919/compositor2d';
-import { runMolassesContinuityAudit } from '../animation/projects/molasses1919/continuity';
-import { MOLASSES_POST_PRESETS } from '../animation/projects/molasses1919/postprocessing';
-import { MOLASSES_ASSET_MANIFEST, MOLASSES_FACT_MAP } from '../animation/projects/molasses1919/provenance';
-import {
-  MOLASSES_SCENES,
-  MOLASSES_SUBTITLE_CUES,
-  evaluateMolassesTimeline,
-  type MolassesTimelineEvaluation,
-} from '../animation/projects/molasses1919/timeline';
-import {
-  buildMolassesWorld,
-  type MolassesWorldHandles,
-} from '../animation/projects/molasses1919/worldBuilder';
-import { validateProvenanceCompleteness } from '../animation/provenance';
 import { runPreflightQcAudit, type PreflightQcSummary } from '../animation/qcChecks';
 import {
   QUALITY_PROFILES,
@@ -76,24 +57,13 @@ import {
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
   evaluateTimeline,
-  type TimelineEvaluation,
 } from '../animation/timeline';
 import { buildTaleorbitWorld, type WorldHandles } from '../animation/worldBuilder';
 
-type AnyWorldHandles = WorldHandles | MolassesWorldHandles | PreparedWorldHandles;
+type AnyWorldHandles = WorldHandles | PreparedWorldHandles;
 
-function buildProjectPreflightQc(isMolasses: boolean, scene: THREE.Scene): PreflightQcSummary {
-  if (!isMolasses) return runPreflightQcAudit(scene);
-  return runPreflightQcAudit(scene, {
-    continuity: runMolassesContinuityAudit(MOLASSES_SCENES),
-    cameraClipping: auditMolassesCameraClipping(),
-    provenanceOk: validateProvenanceCompleteness(
-      MOLASSES_SCENES,
-      MOLASSES_SUBTITLE_CUES,
-      MOLASSES_FACT_MAP,
-    ).ok,
-    assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
-  });
+function buildProjectPreflightQc(scene: THREE.Scene): PreflightQcSummary {
+  return runPreflightQcAudit(scene);
 }
 
 export interface ExportProgress {
@@ -168,15 +138,11 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
     const soundEngineRef = useRef<ProceduralSoundEngine | null>(null);
     const projectIsEmpty = project.isEmpty || project.totalFrames <= 0;
     const projectTotalFrames = project.totalFrames;
-    const isMolasses = project.id === 'molasses_1919';
     const preparedDetail: PreparedProjectDetail | null = project.prepared ?? null;
-    const isPrepared = Boolean(preparedDetail);
     const evalFrame = (f: number) =>
       preparedDetail
         ? estimatePreparedFrame(preparedDetail, f)
-        : isMolasses
-          ? evaluateMolassesTimeline(f)
-          : evaluateTimeline(f);
+        : evaluateTimeline(f);
 
     const stateRef = useRef({
       frame: initialFrame,
@@ -270,9 +236,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         ? buildEmptyStageWorld()
         : preparedDetail
           ? buildPreparedWorld(renderer, preparedDetail, isSoftwareGl, { assetManager })
-          : isMolasses
-            ? buildMolassesWorld(renderer, isSoftwareGl)
-            : buildTaleorbitWorld(renderer, isSoftwareGl);
+          : buildTaleorbitWorld(renderer, isSoftwareGl);
 
       const preparedWorld = preparedDetail ? (world as PreparedWorldHandles) : null;
       if (preparedWorld) {
@@ -300,7 +264,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       const postPipeline = createTaleorbitPostPipeline(renderer, world.scene, world.camera, {
         bloomObjects: world.bloomObjects,
         toneMappingExposure: QUALITY_PROFILES.preview_fast.toneMappingExposure,
-        postPresets: isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS,
+        postPresets: SHOT_POST_PRESETS,
       });
       postPipeline.setSize(previewDims.width, previewDims.height);
 
@@ -310,10 +274,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
       // Asynchronously bake deterministic Rapier WASM debris/ejecta only when a story project is active
       if (!projectIsEmpty && !preparedDetail) {
-        const bakePromise = isMolasses
-          ? getOrBakeMolassesRapierSimulation()
-          : getOrBakeRapierSimulation();
-        void bakePromise
+        void getOrBakeRapierSimulation()
           .then((baked) => {
             if (disposed) return;
             world.setPhysicsSimulation(baked);
@@ -326,11 +287,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
       const soundEngine = new ProceduralSoundEngine(
         project.audioCues,
-        preparedDetail
-          ? () => false
-          : isMolasses
-            ? isMolassesNarrationSpeakingAt
-            : isNarrationSpeakingAt,
+        preparedDetail ? () => false : isNarrationSpeakingAt,
       );
       soundEngineRef.current = soundEngine;
 
@@ -358,22 +315,6 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             world.cameraLens.bokehScale,
           );
           renderPreparedOverlay2dLayer(overlayCtx, world as PreparedWorldHandles, ev, {
-            showSubtitles: stateRef.current.showSubtitles,
-            showLabels: stateRef.current.showLabels,
-            skipVignette: fxActive,
-          });
-          soundEngine.update(ev, stateRef.current.playing);
-        } else if (isMolasses) {
-          const ev = evaluateMolassesTimeline(f);
-          (world as MolassesWorldHandles).updateForEvaluation(ev);
-          postPipeline.renderFrame(
-            ev,
-            overrides,
-            world.dofTargetWorld,
-            world.cameraLens.focusRange,
-            world.cameraLens.bokehScale,
-          );
-          renderMolassesOverlay2dLayer(overlayCtx, world as MolassesWorldHandles, ev, {
             showSubtitles: stateRef.current.showSubtitles,
             showLabels: stateRef.current.showLabels,
             skipVignette: fxActive,
@@ -599,7 +540,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
       getPreflightQc(): PreflightQcSummary | null {
         const eng = engineRef.current;
         if (!eng) return null;
-        return buildProjectPreflightQc(isMolasses, eng.world.scene);
+        return buildProjectPreflightQc(eng.world.scene);
       },
 
       clearRenderSessionMedia() {
@@ -650,21 +591,6 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
             eng.world.cameraLens.bokehScale,
           );
           renderPreparedOverlay2dLayer(eng.overlayCtx, eng.world as PreparedWorldHandles, ev, {
-            showSubtitles: stateRef.current.showSubtitles,
-            showLabels: stateRef.current.showLabels,
-            skipVignette: fxActive,
-          });
-        } else if (isMolasses) {
-          const ev = evaluateMolassesTimeline(stateRef.current.frame);
-          (eng.world as MolassesWorldHandles).updateForEvaluation(ev);
-          eng.postPipeline.renderFrame(
-            ev,
-            { ...DEFAULT_POSTPROCESSING_OVERRIDES, enabled: fxActive },
-            eng.world.dofTargetWorld,
-            eng.world.cameraLens.focusRange,
-            eng.world.cameraLens.bokehScale,
-          );
-          renderMolassesOverlay2dLayer(eng.overlayCtx, eng.world as MolassesWorldHandles, ev, {
             showSubtitles: stateRef.current.showSubtitles,
             showLabels: stateRef.current.showLabels,
             skipVignette: fxActive,
@@ -744,9 +670,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           ? buildPreparedWorld(exportRenderer, preparedDetail, false, {
               assetManager: exportAssetManager,
             })
-          : isMolasses
-            ? buildMolassesWorld(exportRenderer, false)
-            : buildTaleorbitWorld(exportRenderer, false);
+          : buildTaleorbitWorld(exportRenderer, false);
         exportWorld.scene.environment = exportEnvTex;
 
         if (preparedDetail) {
@@ -769,23 +693,13 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
 
         if (useRapier && !preparedDetail) {
           try {
-            const baked = isMolasses
-              ? await getOrBakeMolassesRapierSimulation()
-              : await getOrBakeRapierSimulation();
+            const baked = await getOrBakeRapierSimulation();
             exportWorld.setPhysicsSimulation(baked);
           } catch {
-            exportWorld.setPhysicsSimulation(
-              isMolasses
-                ? buildAnalyticalMolassesDebris()
-                : buildAnalyticalBallisticSimulation(),
-            );
+            exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
           }
         } else {
-          exportWorld.setPhysicsSimulation(
-            isMolasses
-              ? buildAnalyticalMolassesDebris()
-              : buildAnalyticalBallisticSimulation(),
-          );
+          exportWorld.setPhysicsSimulation(buildAnalyticalBallisticSimulation());
         }
 
         const exportPostPipeline = createTaleorbitPostPipeline(
@@ -795,7 +709,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
           {
             bloomObjects: exportWorld.bloomObjects,
             toneMappingExposure: finalProfile.toneMappingExposure,
-            postPresets: isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS,
+            postPresets: SHOT_POST_PRESETS,
           },
         );
         exportPostPipeline.setSize(preset.width, preset.height);
@@ -806,7 +720,7 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
         };
         const sampleEv = evalFrame(range.startFrame);
         const activeEffects = exportPostPipeline.activeEffectsLabel(sampleEv, fxOverrides);
-        const preflightQc = buildProjectPreflightQc(isMolasses, exportWorld.scene);
+        const preflightQc = buildProjectPreflightQc(exportWorld.scene);
 
         const rendererDiagnostics: RendererDiagnostics = buildFinalExportDiagnostics({
           renderer: exportRenderer,
@@ -897,26 +811,6 @@ export const CinemaStage = forwardRef<CinemaStageHandle, CinemaStageProps>(
               renderPreparedOverlay2dLayer(
                 eng.overlayCtx,
                 exportWorld as PreparedWorldHandles,
-                ev,
-                {
-                  showSubtitles: config.includeSubtitles,
-                  showLabels: config.includeLabels,
-                  skipVignette: fxEnabled,
-                },
-              );
-            } else if (isMolasses) {
-              const ev = evaluateMolassesTimeline(absFrame);
-              (exportWorld as MolassesWorldHandles).updateForEvaluation(ev);
-              exportPostPipeline.renderFrame(
-                ev,
-                fxOverrides,
-                exportWorld.dofTargetWorld,
-                exportWorld.cameraLens.focusRange,
-                exportWorld.cameraLens.bokehScale,
-              );
-              renderMolassesOverlay2dLayer(
-                eng.overlayCtx,
-                exportWorld as MolassesWorldHandles,
                 ev,
                 {
                   showSubtitles: config.includeSubtitles,

@@ -1,0 +1,55 @@
+{
+  "duration_sec": 81.084082,
+  "fps": 30,
+  "total_frames": 2433,
+  "shots": [
+    {
+      "id": "SHOT-01",
+      "beat": "Beat 1 — Opening & Nightly Routine",
+      "start_sec": 0.0,
+      "end_sec": 12.6
+    },
+    {
+      "id": "SHOT-02",
+      "beat": "Beat 2 — Fishermen Laugh & Quiet Readiness",
+      "start_sec": 12.6,
+      "end_sec": 21.4
+    },
+    {
+      "id": "SHOT-03",
+      "beat": "Beat 3 — Brutal Storm & Three Boats Trapped",
+      "start_sec": 21.4,
+      "end_sec": 31.3
+    },
+    {
+      "id": "SHOT-04",
+      "beat": "Beat 4 — Lightning Strike & Town Blackout",
+      "start_sec": 31.3,
+      "end_sec": 41.7
+    },
+    {
+      "id": "SHOT-05",
+      "beat": "Beat 5 — Dusty Emergency Cabinet & Hand-Wound Gears",
+      "start_sec": 41.7,
+      "end_sec": 55.0
+    },
+    {
+      "id": "SHOT-06",
+      "beat": "Beat 6 — Golden Beam Sweeps Through Rain",
+      "start_sec": 55.0,
+      "end_sec": 62.2
+    },
+    {
+      "id": "SHOT-07",
+      "beat": "Beat 7 — Guided Through Dangerous Rocks",
+      "start_sec": 62.2,
+      "end_sec": 67.3
+    },
+    {
+      "id": "SHOT-08",
+      "beat": "Beat 8 — Sunrise Harbor Silence & Final Promise",
+      "start_sec": 67.3,
+      "end_sec": 81.084
+    }
+  ]
+}

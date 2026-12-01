@@ -1,0 +1,65 @@
+{
+  "id": "moonless_golf",
+  "source_url": "https://polyhaven.com/a/moonless_golf",
+  "license": "CC0 1.0",
+  "info": {
+    "evs_cap": 23,
+    "type": 0,
+    "whitebalance": 3942,
+    "tags": [
+      "grass",
+      "golf",
+      "stars",
+      "milky way",
+      "field"
+    ],
+    "date_published": 1508302058,
+    "name": "Moonless Golf",
+    "old_id": 33,
+    "categories": [
+      "outdoor",
+      "skies",
+      "nature",
+      "night",
+      "clear",
+      "medium contrast",
+      "natural light",
+      "artificial light"
+    ],
+    "coords": [
+      -25.031,
+      31.1401
+    ],
+    "date_taken": 1507835220,
+    "authors": {
+      "Greg Zaal": "All"
+    },
+    "files_hash": "6d65c69121e8a9f9a58989c7db4dd19dc75f7df8",
+    "sponsors": [
+      {
+        "name": "Karonis"
+      },
+      "70827508",
+      "7899208"
+    ],
+    "max_resolution": [
+      16384,
+      8192
+    ],
+    "description": "Free 16K unclipped HDRI of a moonless golf field, clear starry sky with the Milky Way, dim natural starlight with warm clubhouse lamps and medium-contrast night lighting.",
+    "category_id": "3aedc6f4-5b0f-5c3b-87e9-5fecd8c5baac",
+    "category": "Fields & Countryside/Grassland & Meadows/Open Fields & Meadows",
+    "attributes": {
+      "time_of_day": "night",
+      "weather": "clear",
+      "light_type": "mixed",
+      "contrast": "medium",
+      "environment": "outdoor",
+      "sky_view": "open"
+    },
+    "img_version": "20dd8fed",
+    "download_count": 786399,
+    "thumbnail_url": "https://cdn.polyhaven.com/asset_img/thumbs/moonless_golf.png?width=256&height=256&format=webp&v=20dd8fed"
+  },
+  "downloaded_file": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/moonless_golf_1k.hdr"
+}

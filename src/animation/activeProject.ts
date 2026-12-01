@@ -1,16 +1,5 @@
 import * as THREE from 'three';
 import { CANONICAL_AUDIO_CUES, type AudioCue } from './audioPlan';
-import { MOLASSES_AUDIO_CUES } from './projects/molasses1919/audioPlan';
-import {
-  MOLASSES_AUDIO_SRC,
-  MOLASSES_DURATION_SEC,
-  MOLASSES_FPS,
-  MOLASSES_SCENES,
-  MOLASSES_SUBTITLE_CUES,
-  MOLASSES_TOTAL_FRAMES,
-  MOLASSES_VIDEO_HEIGHT,
-  MOLASSES_VIDEO_WIDTH,
-} from './projects/molasses1919/timeline';
 import {
   AUDIO_SRC,
   DURATION_SEC,
@@ -30,14 +19,12 @@ import type { WorldHandles } from './worldBuilder';
 export type StudioProjectId =
   | 'empty_shell'
   | 'summer_1816'
-  | 'molasses_1919'
   | `prepared_${string}`;
 
 /**
- * Active Studio project slot. Currently loaded with the autonomous 1919
- * Great Molasses Flood production ("The Day Boston Drowned in Molasses").
+ * Active Studio project slot. Currently unloaded into the neutral empty project shell.
  */
-export const ACTIVE_PROJECT_ID: StudioProjectId = 'molasses_1919';
+export const ACTIVE_PROJECT_ID: StudioProjectId = 'empty_shell';
 
 export interface ActiveProjectDescriptor {
   id: StudioProjectId;
@@ -76,7 +63,7 @@ export const EMPTY_PROJECT_SHELL: ActiveProjectDescriptor = {
 export function resolveActiveProjectIdFromUrl(): StudioProjectId {
   if (typeof window === 'undefined') return ACTIVE_PROJECT_ID;
   const param = new URLSearchParams(window.location.search).get('project');
-  if (param === 'summer_1816' || param === 'empty_shell' || param === 'molasses_1919') {
+  if (param === 'summer_1816' || param === 'empty_shell') {
     return param;
   }
   if (param && isPreparedProjectUrlId(param)) {
@@ -88,23 +75,6 @@ export function resolveActiveProjectIdFromUrl(): StudioProjectId {
 export function getActiveProjectDescriptor(
   projectId: StudioProjectId = ACTIVE_PROJECT_ID,
 ): ActiveProjectDescriptor {
-  if (projectId === 'molasses_1919') {
-    return {
-      id: 'molasses_1919',
-      isEmpty: false,
-      title: 'The Day Boston Drowned in Molasses',
-      fps: MOLASSES_FPS,
-      width: MOLASSES_VIDEO_WIDTH,
-      height: MOLASSES_VIDEO_HEIGHT,
-      totalFrames: MOLASSES_TOTAL_FRAMES,
-      durationSec: MOLASSES_DURATION_SEC,
-      scenes: MOLASSES_SCENES,
-      subtitleCues: MOLASSES_SUBTITLE_CUES,
-      audioSrc: MOLASSES_AUDIO_SRC,
-      audioCues: MOLASSES_AUDIO_CUES,
-      defaultFilename: 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT.mp4',
-    };
-  }
   if (projectId === 'summer_1816') {
     return {
       id: 'summer_1816',
@@ -234,7 +204,7 @@ export function clearCachedProjectPreviewData(): void {
       const keysToRemove: string[] = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
-        if (k && /taleorbit|summer_1816|tambora|exportResult/i.test(k)) {
+        if (k && /taleorbit|summer_1816|tambora|molasses|exportResult/i.test(k)) {
           keysToRemove.push(k);
         }
       }

@@ -26,38 +26,6 @@ import type { ExportResultMeta } from '../animation/exportSpec';
 import { preparedTimelineMarkdown } from '../animation/preparedProject';
 import { SHOT_POST_PRESETS } from '../animation/postprocessingPipeline';
 import {
-  MOLASSES_AUDIO_CUES,
-} from '../animation/projects/molasses1919/audioPlan';
-import {
-  MOLASSES_CAMERA_TRACKS,
-  auditMolassesCameraClipping,
-} from '../animation/projects/molasses1919/cameraChoreography';
-import {
-  MOLASSES_CHARACTER_BIBLE,
-  MOLASSES_ENVIRONMENT_BIBLE,
-  MOLASSES_PROP_BIBLE,
-  runMolassesContinuityAudit,
-} from '../animation/projects/molasses1919/continuity';
-import { MOLASSES_POST_PRESETS } from '../animation/projects/molasses1919/postprocessing';
-import {
-  MOLASSES_ASSET_MANIFEST,
-  MOLASSES_FACT_MAP,
-  buildMolassesAssetManifestJson,
-  formatMolassesFactMapMarkdown,
-} from '../animation/projects/molasses1919/provenance';
-import {
-  MOLASSES_SHOT_DESIGN_PLAN,
-  auditMolassesShotVariety,
-  formatMolassesDesignDecisionsMarkdown,
-} from '../animation/projects/molasses1919/shotDesign';
-import {
-  MOLASSES_DURATION_SEC,
-  MOLASSES_SCENES,
-  MOLASSES_SUBTITLE_CUES,
-  MOLASSES_TOTAL_FRAMES,
-  generateMolassesTimelineMarkdown,
-} from '../animation/projects/molasses1919/timeline';
-import {
   ASSET_MANIFEST,
   FACT_MAP,
   buildAssetManifestJson,
@@ -121,17 +89,6 @@ const SUMMER_VISUAL_QC_CHECKLIST = [
   'Physical causality (SO2 vs ash separation, partial sunlight scattering)',
 ];
 
-const MOLASSES_VISUAL_QC_CHECKLIST = [
-  'Staging & 3-plane Commercial Street depth (foreground cobbles / midground street & tank / background harbor)',
-  '2D character identity & #351f22 ink outline consistency (CHAR-01..03, LIP_SYNC=NONE)',
-  '3D world geometry, contact shadows & elevated railway pier height clearance',
-  'Winter harbor twilight & afternoon daylight progression + Scene 10 cutaway grading',
-  'Shot scale / camera movement variety across all 11 cuts without consecutive repeats',
-  'Prop continuity (PROP-01 tank, PROP-02 seam, PROP-03 wagon, PROP-04 trestle, PROP-05 Engine 31)',
-  'Caption, Scene 09 memorial & Scene 10 verdict stamp legibility in 9:16 safe area',
-  'Physical causality (leaking seam under brown paint, Rapier3D debris burst, 35 mph wave viscosity)',
-];
-
 function downloadTextFile(filename: string, content: string, mime = 'text/plain') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -165,24 +122,18 @@ export function BibleDrawer({
   const [newDefectTs, setNewDefectTs] = useState('00:00.00');
   const [newDefectSeverity, setNewDefectSeverity] = useState<'High' | 'Medium' | 'Low'>('Medium');
 
-  const isMolasses = project.id === 'molasses_1919';
   const prepared = project.prepared ?? null;
-  const isPrepared = Boolean(prepared);
-  const scenesList = prepared ? prepared.timeline.scenes : isMolasses ? MOLASSES_SCENES : SCENES;
-  const subtitleList = prepared
-    ? prepared.timeline.subtitleCues
-    : isMolasses
-      ? MOLASSES_SUBTITLE_CUES
-      : SUBTITLE_CUES;
-  const totalFrames = prepared ? prepared.timeline.totalFrames : isMolasses ? MOLASSES_TOTAL_FRAMES : TOTAL_FRAMES;
-  const durationSec = prepared ? prepared.timeline.durationSec : isMolasses ? MOLASSES_DURATION_SEC : DURATION_SEC;
-  const audioCuesList = prepared ? project.audioCues : isMolasses ? MOLASSES_AUDIO_CUES : CANONICAL_AUDIO_CUES;
-  const factMapList = prepared ? [] : isMolasses ? MOLASSES_FACT_MAP : FACT_MAP;
-  const assetManifestList = prepared ? [] : isMolasses ? MOLASSES_ASSET_MANIFEST : ASSET_MANIFEST;
-  const cameraTracksMap = isMolasses ? MOLASSES_CAMERA_TRACKS : CAMERA_TRACKS;
-  const postPresetsMap = isMolasses ? MOLASSES_POST_PRESETS : SHOT_POST_PRESETS;
-  const propBibleList = isMolasses ? MOLASSES_PROP_BIBLE : PROP_BIBLE;
-  const envBibleList = isMolasses ? MOLASSES_ENVIRONMENT_BIBLE : ENVIRONMENT_BIBLE;
+  const scenesList = prepared ? prepared.timeline.scenes : SCENES;
+  const subtitleList = prepared ? prepared.timeline.subtitleCues : SUBTITLE_CUES;
+  const totalFrames = prepared ? prepared.timeline.totalFrames : TOTAL_FRAMES;
+  const durationSec = prepared ? prepared.timeline.durationSec : DURATION_SEC;
+  const audioCuesList = prepared ? project.audioCues : CANONICAL_AUDIO_CUES;
+  const factMapList = prepared ? [] : FACT_MAP;
+  const assetManifestList = prepared ? [] : ASSET_MANIFEST;
+  const cameraTracksMap = CAMERA_TRACKS;
+  const postPresetsMap = SHOT_POST_PRESETS;
+  const propBibleList = PROP_BIBLE;
+  const envBibleList = ENVIRONMENT_BIBLE;
   const visualChecklist = prepared
     ? [
         'Low-poly world topology, facet shading and stable terrain scale',
@@ -194,12 +145,8 @@ export function BibleDrawer({
         'Captions and labels legible in the lower safe area at 9:16',
         'Deterministic frame rendering with no missing prepared assets',
       ]
-    : isMolasses
-      ? MOLASSES_VISUAL_QC_CHECKLIST
-      : SUMMER_VISUAL_QC_CHECKLIST;
-  const charactersList = isMolasses
-    ? Object.values(MOLASSES_CHARACTER_BIBLE)
-    : Object.values(CHARACTER_BIBLE);
+    : SUMMER_VISUAL_QC_CHECKLIST;
+  const charactersList = Object.values(CHARACTER_BIBLE);
 
   const continuityAudit = useMemo(() => {
     if (prepared) {
@@ -215,8 +162,8 @@ export function BibleDrawer({
         checks: [],
       };
     }
-    return isMolasses ? runMolassesContinuityAudit(MOLASSES_SCENES) : runContinuityAudit(SCENES);
-  }, [prepared, isMolasses]);
+    return runContinuityAudit(SCENES);
+  }, [prepared]);
   const provenanceAudit = useMemo(() => {
     if (prepared) {
       return {
@@ -228,18 +175,14 @@ export function BibleDrawer({
         scenesWithClaims: {} as Record<SceneId, string[]>,
       };
     }
-    return isMolasses
-      ? validateProvenanceCompleteness(MOLASSES_SCENES, MOLASSES_SUBTITLE_CUES, MOLASSES_FACT_MAP)
-      : validateProvenanceCompleteness();
-  }, [prepared, isMolasses]);
+    return validateProvenanceCompleteness();
+  }, [prepared]);
   const shotAudit = useMemo(() => {
     if (prepared) {
       return { ok: true, consecutiveFramingWarnings: [] as string[], layerGaps: [] as string[] };
     }
-    return isMolasses
-      ? auditMolassesShotVariety(MOLASSES_SHOT_DESIGN_PLAN)
-      : auditShotVariety(SHOT_DESIGN_PLAN);
-  }, [prepared, isMolasses]);
+    return auditShotVariety(SHOT_DESIGN_PLAN);
+  }, [prepared]);
   const resolvedPreflight = useMemo(() => {
     if (preflightQc) return preflightQc;
     if (prepared) {
@@ -249,14 +192,8 @@ export function BibleDrawer({
         assetManifestCount: prepared.manifest.assets.length,
       });
     }
-    if (!isMolasses) return runPreflightQcAudit(null);
-    return runPreflightQcAudit(null, {
-      continuity: continuityAudit,
-      cameraClipping: auditMolassesCameraClipping(),
-      provenanceOk: provenanceAudit.ok,
-      assetManifestCount: MOLASSES_ASSET_MANIFEST.length,
-    });
-  }, [preflightQc, prepared, isMolasses, continuityAudit, provenanceAudit.ok]);
+    return runPreflightQcAudit(null);
+  }, [preflightQc, prepared, continuityAudit, provenanceAudit.ok]);
 
   const unifiedQcRows = useMemo(
     () =>
@@ -476,9 +413,7 @@ export function BibleDrawer({
                     'timeline.md',
                     prepared
                       ? preparedTimelineMarkdown(prepared)
-                      : isMolasses
-                        ? generateMolassesTimelineMarkdown()
-                        : generateTimelineMarkdown(),
+                      : generateTimelineMarkdown(),
                     'text/markdown',
                   )
                 }
@@ -669,9 +604,7 @@ export function BibleDrawer({
                     'design_decisions.md',
                     prepared
                       ? prepared.handoffMarkdown ?? 'No Session 1 handoff document was provided.'
-                      : isMolasses
-                        ? formatMolassesDesignDecisionsMarkdown()
-                        : formatDesignDecisionsMarkdown(),
+                      : formatDesignDecisionsMarkdown(),
                     'text/markdown',
                   )
                 }
@@ -682,7 +615,7 @@ export function BibleDrawer({
               </button>
             </div>
 
-            {(isMolasses ? MOLASSES_SHOT_DESIGN_PLAN : SHOT_DESIGN_PLAN).map((shot) => {
+            {SHOT_DESIGN_PLAN.map((shot) => {
               const activeProfId = profileOverrides[shot.sceneId] ?? shot.profileId;
               const prof = ART_DIRECTION_PROFILES[activeProfId];
               const camTrack = cameraTracksMap[shot.sceneId];
@@ -783,9 +716,7 @@ export function BibleDrawer({
                       prepared ? 'prepared_fact_map.md' : 'fact_map.md',
                       prepared
                         ? prepared.factMapMarkdown ?? 'No Session 1 research fact map was provided.'
-                        : isMolasses
-                          ? formatMolassesFactMapMarkdown()
-                          : formatFactMapMarkdown(),
+                        : formatFactMapMarkdown(),
                       'text/markdown',
                     )
                   }
@@ -801,9 +732,7 @@ export function BibleDrawer({
                       'asset_manifest.json',
                       prepared
                         ? JSON.stringify(prepared.manifest, null, 2)
-                        : isMolasses
-                          ? buildMolassesAssetManifestJson()
-                          : buildAssetManifestJson(),
+                        : buildAssetManifestJson(),
                       'application/json',
                     )
                   }

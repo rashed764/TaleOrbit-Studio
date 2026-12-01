@@ -124,18 +124,9 @@ export function buildExportRange(
   };
 }
 
-export function buildExportFilename(config: ExportConfig, project?: ExportProjectLike): string {
+export function buildExportFilename(config: ExportConfig, _project?: ExportProjectLike): string {
   const preset = EXPORT_PRESETS[config.presetId];
   const resTag = `${preset.width}x${preset.height}`;
-  if (project?.id === 'molasses_1919') {
-    if (config.scope === 'scene') {
-      return `taleorbit_molasses1919_scene_${config.sceneId}_${resTag}_v2.mp4`;
-    }
-    if (config.presetId === 'master_1080') {
-      return 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT_v2.mp4';
-    }
-    return `The_Day_Boston_Drowned_in_Molasses_TALEORBIT_${resTag}_v2.mp4`;
-  }
   if (config.scope === 'scene') {
     return `taleorbit_scene_${config.sceneId}_${resTag}_v2.mp4`;
   }

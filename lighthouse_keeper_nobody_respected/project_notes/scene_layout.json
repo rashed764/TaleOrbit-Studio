@@ -1,0 +1,89 @@
+{
+  "shots": {
+    "SHOT-01": [
+      { "assetId": "ENV-01", "position": [0, 0, -13.5], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=calm_night" },
+      { "assetId": "ENV-02", "position": [0, -0.25, -10.5], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=calm" },
+      { "assetId": "BLDG-01", "position": [0, 2.85, -13.5], "rotationDeg": [0, 0, 0], "scale": 0.68, "note": "state=lit_electric" },
+      { "assetId": "ENV-04", "position": [-4.4, 0, -6.5], "rotationDeg": [0, 14, 0], "scale": 0.62, "note": "state=warm_windows" },
+      { "assetId": "BLDG-02", "position": [2.8, 0, -2.5], "rotationDeg": [0, -32, 0], "scale": 0.42, "note": "state=interior_climb" },
+      { "assetId": "MECH-01", "position": [-1.8, 0, -0.4], "rotationDeg": [0, 20, 0], "scale": 0.65, "note": "state=polishing" },
+      { "assetId": "MECH-02", "position": [1.5, 0, -0.2], "rotationDeg": [0, -18, 0], "scale": 0.72, "note": "state=winding" },
+      { "assetId": "PROP-06", "position": [-0.9, 0, 0.8], "rotationDeg": [0, 15, 0], "scale": 0.85, "note": "state=ready" }
+    ],
+    "SHOT-02": [
+      { "assetId": "ENV-01", "position": [0, 0, -14.0], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=day" },
+      { "assetId": "ENV-02", "position": [0, -0.25, -10.5], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=day_calm" },
+      { "assetId": "ENV-04", "position": [-3.4, 0, -6.5], "rotationDeg": [0, 15, 0], "scale": 0.68, "note": "state=day" },
+      { "assetId": "BLDG-01", "position": [2.4, 2.85, -14.0], "rotationDeg": [0, -15, 0], "scale": 0.65, "note": "state=daylight_standby" },
+      { "assetId": "PROP-04", "position": [-0.8, 0, -1.2], "rotationDeg": [0, 0, 0], "scale": 0.78, "note": "state=harbor_day" },
+      { "assetId": "VEH-01", "position": [2.0, 0.05, -0.4], "rotationDeg": [0, -55, 0], "scale": 0.65, "note": "state=moored_boat_1" },
+      { "assetId": "PROP-05", "position": [-1.4, 0, 0.4], "rotationDeg": [0, 25, 0], "scale": 0.85, "note": "state=dock_gear" },
+      { "assetId": "PROP-08", "position": [-2.0, 0, 0.2], "rotationDeg": [0, 18, 0], "scale": 0.9, "note": "state=dock_lantern" },
+      { "assetId": "PROP-09", "position": [0.3, 0, 0.4], "rotationDeg": [0, -14, 0], "scale": 0.85, "note": "state=dock_crate" }
+    ],
+    "SHOT-03": [
+      { "assetId": "ENV-01", "position": [0, 0, -14.0], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=storm_night" },
+      { "assetId": "ENV-02", "position": [0, -0.2, -10.0], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=storm_waves" },
+      { "assetId": "ENV-03", "position": [0, 3.2, -9.5], "rotationDeg": [0, 0, 0], "scale": 0.85, "note": "state=heavy_rain" },
+      { "assetId": "BLDG-01", "position": [0, 2.85, -14.0], "rotationDeg": [0, 0, 0], "scale": 0.68, "note": "state=lit_before_strike" },
+      { "assetId": "PROP-04", "position": [-3.6, 0, -1.5], "rotationDeg": [0, 12, 0], "scale": 0.75, "note": "state=wave_lashed" },
+      { "assetId": "PROP-05", "position": [-2.8, 0, 0.2], "rotationDeg": [0, 15, 0], "scale": 0.8, "note": "state=storm_buoy" },
+      { "assetId": "VEH-01", "position": [-2.1, 0.15, 0.4], "rotationDeg": [8, 22, -6], "scale": 0.58, "note": "state=storm_boat_1" },
+      { "assetId": "VEH-01", "position": [0.7, 0.25, -1.2], "rotationDeg": [-6, 35, 9], "scale": 0.58, "note": "state=storm_boat_2" },
+      { "assetId": "VEH-01", "position": [2.7, 0.12, 0.8], "rotationDeg": [5, 10, -8], "scale": 0.58, "note": "state=storm_boat_3" }
+    ],
+    "SHOT-04": [
+      { "assetId": "ENV-01", "position": [0, 0, -13.8], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=blackout" },
+      { "assetId": "ENV-02", "position": [0, -0.2, -10.0], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=storm_waves" },
+      { "assetId": "ENV-03", "position": [0, 3.2, -10.0], "rotationDeg": [0, 0, 0], "scale": 0.85, "note": "state=lightning_strike" },
+      { "assetId": "ENV-04", "position": [-4.4, 0, -6.5], "rotationDeg": [0, 15, 0], "scale": 0.65, "note": "state=power_dark" },
+      { "assetId": "BLDG-01", "position": [0, 2.85, -13.8], "rotationDeg": [0, 0, 0], "scale": 0.68, "note": "state=blackout_dark" },
+      { "assetId": "PROP-02", "position": [1.1, 0, -0.2], "rotationDeg": [0, -25, 0], "scale": 0.85, "note": "state=failed_dead" },
+      { "assetId": "PROP-04", "position": [-3.0, 0, -0.8], "rotationDeg": [0, 10, 0], "scale": 0.72, "note": "state=crowd_shore" },
+      { "assetId": "VEH-01", "position": [2.8, 0.15, 0.2], "rotationDeg": [6, 25, -7], "scale": 0.52, "note": "state=trapped_in_dark" }
+    ],
+    "SHOT-05": [
+      { "assetId": "BLDG-02", "position": [0, 0, -4.5], "rotationDeg": [0, 18, 0], "scale": 0.78, "note": "state=interior_dark" },
+      { "assetId": "PROP-03", "position": [-1.5, 0, -0.7], "rotationDeg": [0, 24, 0], "scale": 0.92, "note": "state=doors_opening" },
+      { "assetId": "PROP-01", "position": [0.0, 0, 0.45], "rotationDeg": [0, 10, 0], "scale": 1.05, "note": "state=igniting" },
+      { "assetId": "MECH-02", "position": [1.45, 0, -0.4], "rotationDeg": [0, -22, 0], "scale": 0.92, "note": "state=hand_cranking" },
+      { "assetId": "MECH-01", "position": [0.0, 0, -2.1], "rotationDeg": [0, 0, 0], "scale": 0.78, "note": "state=restarting_rotation" },
+      { "assetId": "PROP-06", "position": [-0.6, 0, 0.85], "rotationDeg": [0, 15, 0], "scale": 0.95, "note": "state=emergency_tools" },
+      { "assetId": "PROP-07", "position": [2.0, 0, -1.9], "rotationDeg": [0, -30, 0], "scale": 0.78, "note": "state=workshop" },
+      { "assetId": "PROP-10", "position": [-1.15, 0, 0.65], "rotationDeg": [0, -12, 0], "scale": 1.0, "note": "state=backup_oil_lamp" }
+    ],
+    "SHOT-06": [
+      { "assetId": "ENV-01", "position": [0, 0, -13.8], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=storm_night" },
+      { "assetId": "ENV-02", "position": [0, -0.2, -10.0], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=storm_waves" },
+      { "assetId": "ENV-03", "position": [0, 3.2, -9.5], "rotationDeg": [0, 0, 0], "scale": 0.85, "note": "state=rain_beam_cut" },
+      { "assetId": "BLDG-01", "position": [0, 2.85, -13.8], "rotationDeg": [0, 0, 0], "scale": 0.68, "note": "state=golden_beam_active" },
+      { "assetId": "MECH-01", "position": [-1.8, 0, -0.2], "rotationDeg": [0, 35, 0], "scale": 0.7, "note": "state=beam_sweeping" },
+      { "assetId": "PROP-01", "position": [-1.8, 0.65, -0.2], "rotationDeg": [0, 0, 0], "scale": 0.85, "note": "state=burning_bright" },
+      { "assetId": "VEH-01", "position": [1.8, 0.15, 0.4], "rotationDeg": [3, -38, -4], "scale": 0.65, "note": "state=spotting_beam" }
+    ],
+    "SHOT-07": [
+      { "assetId": "ENV-01", "position": [0, 0, -13.5], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=danger_rocks_lit" },
+      { "assetId": "ENV-02", "position": [0, -0.2, -10.0], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=guided_channel" },
+      { "assetId": "ENV-03", "position": [0, 3.4, -9.5], "rotationDeg": [0, 0, 0], "scale": 0.8, "note": "state=clearing_rain" },
+      { "assetId": "BLDG-01", "position": [-1.8, 2.85, -14.0], "rotationDeg": [0, 18, 0], "scale": 0.65, "note": "state=guiding_beam" },
+      { "assetId": "PROP-04", "position": [-2.0, 0, -0.8], "rotationDeg": [0, 12, 0], "scale": 0.75, "note": "state=harbor_entrance" },
+      { "assetId": "PROP-05", "position": [1.6, 0, 0.4], "rotationDeg": [0, 0, 0], "scale": 0.85, "note": "state=channel_buoy" },
+      { "assetId": "VEH-01", "position": [-0.5, 0.1, 0.5], "rotationDeg": [0, -145, 0], "scale": 0.58, "note": "state=entering_boat_1" },
+      { "assetId": "VEH-01", "position": [1.0, 0.12, -1.0], "rotationDeg": [0, -155, 0], "scale": 0.58, "note": "state=entering_boat_2" },
+      { "assetId": "VEH-01", "position": [2.2, 0.14, -2.5], "rotationDeg": [0, -162, 0], "scale": 0.58, "note": "state=entering_boat_3" }
+    ],
+    "SHOT-08": [
+      { "assetId": "ENV-01", "position": [0, 0, -14.0], "rotationDeg": [0, 0, 0], "scale": 0.65, "note": "state=sunrise_golden" },
+      { "assetId": "ENV-02", "position": [0, -0.25, -10.5], "rotationDeg": [0, 0, 0], "scale": 0.75, "note": "state=calm_dawn" },
+      { "assetId": "ENV-04", "position": [-3.4, 0, -6.5], "rotationDeg": [0, 15, 0], "scale": 0.68, "note": "state=sunrise_harbor" },
+      { "assetId": "BLDG-01", "position": [1.8, 2.85, -14.2], "rotationDeg": [0, -12, 0], "scale": 0.68, "note": "state=beacon_promise" },
+      { "assetId": "PROP-04", "position": [-0.8, 0, -1.0], "rotationDeg": [0, 0, 0], "scale": 0.78, "note": "state=safe_harbor" },
+      { "assetId": "PROP-05", "position": [-1.6, 0, 0.45], "rotationDeg": [0, 18, 0], "scale": 0.85, "note": "state=dock_sunrise" },
+      { "assetId": "PROP-08", "position": [-2.2, 0, 0.3], "rotationDeg": [0, 15, 0], "scale": 0.9, "note": "state=harbor_lantern" },
+      { "assetId": "PROP-09", "position": [0.2, 0, 0.45], "rotationDeg": [0, -20, 0], "scale": 0.85, "note": "state=harbor_crate" },
+      { "assetId": "VEH-01", "position": [1.5, 0.05, 0.1], "rotationDeg": [0, -52, 0], "scale": 0.58, "note": "state=safe_boat_1" },
+      { "assetId": "VEH-01", "position": [3.0, 0.05, -1.1], "rotationDeg": [0, -60, 0], "scale": 0.58, "note": "state=safe_boat_2" },
+      { "assetId": "VEH-01", "position": [4.4, 0.05, -2.3], "rotationDeg": [0, -65, 0], "scale": 0.58, "note": "state=safe_boat_3" }
+    ]
+  }
+}

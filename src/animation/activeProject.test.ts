@@ -9,22 +9,15 @@ import {
   getActiveProjectDescriptor,
 } from './activeProject';
 
-test('activeProject defaults to molasses_1919 and preserves empty_shell descriptor', () => {
-  assert.equal(ACTIVE_PROJECT_ID, 'molasses_1919');
+test('activeProject defaults to empty_shell and preserves empty_shell descriptor', () => {
+  assert.equal(ACTIVE_PROJECT_ID, 'empty_shell');
   const active = getActiveProjectDescriptor();
-  assert.equal(active.id, 'molasses_1919');
-  assert.equal(active.isEmpty, false);
-  assert.equal(active.scenes.length, 11);
-  assert.equal(active.subtitleCues.length, 22);
-  assert.equal(active.totalFrames, 2270);
-  assert.equal(active.defaultFilename, 'The_Day_Boston_Drowned_in_Molasses_TALEORBIT.mp4');
-
-  const empty = getActiveProjectDescriptor('empty_shell');
-  assert.equal(empty.isEmpty, true);
-  assert.equal(empty.scenes.length, 0);
-  assert.equal(empty.subtitleCues.length, 0);
-  assert.equal(empty.audioSrc, null);
-  assert.equal(empty.totalFrames, 0);
+  assert.equal(active.id, 'empty_shell');
+  assert.equal(active.isEmpty, true);
+  assert.equal(active.scenes.length, 0);
+  assert.equal(active.subtitleCues.length, 0);
+  assert.equal(active.audioSrc, null);
+  assert.equal(active.totalFrames, 0);
   assert.equal(EMPTY_PROJECT_SHELL.defaultFilename, 'taleorbit_untitled_project.mp4');
 });
 
